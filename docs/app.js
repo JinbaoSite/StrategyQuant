@@ -19,14 +19,6 @@ const storage = {
   write(k,v){try{localStorage.setItem('sq-'+k,JSON.stringify(v))}catch{notify('浏览器未允许保存设置')}}
 }
 const stars = new Set(storage.read('stars',[]))
-let theme = storage.read('theme','dark')
-function setTheme(){
-  document.documentElement.dataset.theme = theme
-  $('#theme').innerHTML = icon(theme==='dark'?'sun':'moon',20)
-  $('#theme').title = theme==='dark'?'切换浅色':'切换深色'
-  $('#theme').setAttribute('aria-label',$('#theme').title)
-}
-setTheme()
 $('#help').innerHTML = icon('help',17)+'<span>指标说明</span>'
 
 const date = t => new Date(t*1000).toISOString().slice(0,10)
@@ -210,29 +202,97 @@ function overview(s){
     <section class="panel block"><h2>策略流程图</h2><div class="flow">${steps.map(([glyph,title,desc])=>`<div>${icon(glyph,24)}<strong>${title}</strong><small>${desc}</small></div>`).join(icon('arrow',22))}</div></section>
     <div class="links">${['history','paper'].map(k=>`<a class="panel" href="#/${page}/${s.id}/${k}">${icon(sections[k][0])}查看${sections[k][1]}${icon('arrow')}</a>`).join('')}</div>`
 }
+let positionHistory=false
+let priceBasis='mark'
+
+function positionValues(p, leverage, quote){
+  const size=Math.abs(p.qty)
+  const useMark=priceBasis==='mark' && quote.mark!=null
+  const price=useMark?quote.mark:quote.close
+  const pnl=p.qty*(price-p.entry)
+  const margin=size*p.entry*(1/leverage+live.feeRate)
+  // Solve cash + qty * (price - entry) = maintenanceRate * size * price.
+  const liquidation=(p.qty*p.entry-p.cash)/(p.qty-size*live.maintenanceRate)
+  return {size,price,useMark,pnl,margin,roe:pnl/margin,value:size*price,liquidation}
+}
+
+function openPosition(s,p,quote){
+  if(!p.qty)return `<div class="no-position">${icon('model',26)}暂无持仓</div>`
+  if(!quote)return '<div class="no-position">仓位行情待更新</div>'
+  const leverage=s.params.leverage
+  const v=positionValues(p,leverage,quote)
+  const fields=[
+    ['symbol','合约',`<div class="pair"><span class="side ${p.qty>0?'long':'short'}">${p.qty>0?'多':'空'}</span>${p.position}USDT</div>
+      <div class="badges"><span>永续</span><span>模拟全仓</span><span>${leverage}×</span></div>`],
+    ['size','持仓量 ('+p.position+')',num(v.size,p.position==='BTC'?4:2)],
+    ['value','仓位价值',num(v.value)],
+    ['entry','开仓均价',num(p.entry)],
+    ['price',v.useMark?'标记价格':'收盘价',num(v.price)],
+    ['liq','预估强平价',v.liquidation>0?num(v.liquidation):'—'],
+    ['margin','预估保证金',num(v.margin)],
+    ['pnl','未实现盈亏 (收益率)',`<strong class="${signClass(v.pnl)}">${signed(v.pnl)+num(v.pnl)}<span>(${val('gain',v.roe)})</span></strong>`],
+    ['exits','止盈 / 止损',`<span class="gain">${num(p.target)}</span><span class="loss">${num(p.stop)}</span>`]
+  ]
+  return `<dl class="position-grid">${fields.map(([k,label,value])=>
+    `<div class="pos-${k}"><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
+    <div class="pos-foot"><span>${icon('clock',14)}开仓于 ${stamp(p.opened)} UTC</span>
+    <span>${quote.mark==null?'标记价格暂缺，按小时收盘价估值':'按小时'+(v.useMark?'标记价格':'收盘价')+'估值'} · 金额单位 USDT</span></div>`
+}
+
+function accountPanel(s,m){
+  const p=live.items[s.id], quote=live.quotes?.[p.position]
+  const stats=[['账户权益',p.series.at(-1)],['账户余额',p.cash],['初始资金',p.series[0]],['累计手续费',p.fees],['净支付资金费',p.funding]]
+  const selector=p.qty && quote?.mark!=null?`<select aria-label="仓位估值价格" id="price-basis">
+    <option value="mark" ${priceBasis==='mark'?'selected':''}>标记价格</option>
+    <option value="close" ${priceBasis==='close'?'selected':''}>收盘价</option></select>`:''
+  return `<section class="panel account">
+    <div class="account-head"><h2>模拟账户 <small>USDT</small></h2>
+    <button data-action="position-help">${icon('help',15)}仓位说明</button></div>
+    <dl class="balances">${stats.map(([label,value])=>`<div><dt>${label}</dt><dd>${value==null?'—':num(value)}</dd></div>`).join('')}</dl>
+    <div class="position-tools"><div class="position-tabs">
+      <button data-action="current" aria-pressed="${!positionHistory}">当前仓位 (${p.qty?1:0})</button>
+      <button data-action="closed" aria-pressed="${positionHistory}">历史仓位 (${m.count})</button>
+    </div>${positionHistory?exportTrades(m):selector}</div>
+    ${positionHistory?tradeTable(m):openPosition(s,p,quote)}
+    </section>`
+}
+
+function positionHelp(){
+  modal('仓位说明',`<dl>
+    <dt>模拟全仓与杠杆</dt><dd>一个账户只持有一个合约，全部余额参与风险计算。合约旁显示策略的杠杆上限，实际仓位由风险预算决定。</dd>
+    <dt>标记价格与收盘价</dt><dd>两种价格均取 Gate 最近一根已收盘小时线。切换价格会重算仓位价值、未实现盈亏和仓位收益率。账户权益与收益曲线始终按成交收盘价计算。</dd>
+    <dt>未实现盈亏与收益率</dt><dd>未实现盈亏等于带方向的持仓量乘以估值价格与开仓均价之差。仓位收益率等于未实现盈亏除以预估保证金。手续费和资金费已计入账户余额。</dd>
+    <dt>预估保证金与强平价</dt><dd>预估保证金按开仓价值除以策略杠杆上限，再加按开仓价值估算的平仓手续费。预估强平价为模拟权益降至仓位价值 ${percent(live.maintenanceRate)} 时对应的价格，无正数解时显示“—”。两项均为模拟估算，不代表交易所实际清算结果。</dd>
+  </dl>`)
+}
+
+function exportTrades(m){
+  return m.count?'<button class="control" data-action="trades" aria-label="导出 CSV">'+icon('download',16)+'<span>导出 CSV</span></button>':''
+}
+
+function tradeTable(m){
+  const reasons={stop:'止损',target:'止盈',timeout_or_flip:'到期或反向',end:'回测结束',liquidation:'强平'}
+  return m.count?`<div class="tablewrap"><table class="transactions"><thead><tr>${['开仓时间 (UTC)','平仓时间 (UTC)','合约','方向','数量','开仓价','平仓价','退出原因','净盈亏 (USDT)'].map(t=>'<th>'+t+'</th>').join('')}</tr></thead>
+    <tbody>${[...m.trades].reverse().map(t=>`<tr><td>${stamp(t.start)}</td><td>${stamp(t.end)}</td><td>${t.asset}</td><td class="${signClass(t.qty)}">${t.qty>0?'多':'空'}</td><td>${Math.abs(t.qty)}</td><td>${num(t.entry)}</td><td>${num(t.price)}</td><td>${reasons[t.reason]}</td><td class="${signClass(t.pnl)}">${signed(t.pnl)+num(t.pnl)}</td></tr>`).join('')}</tbody></table></div>`:
+    '<div class="empty">所选区间内暂无平仓记录</div>'
+}
+
 function performance(s,paper){
   const m=metrics(s,paper)
   chartData=m
   const p=live.items[s.id]
-  const status=paper?`<section class="panel block"><h2>模拟账户 <small>USDT</small></h2>
-    ${tiles([['账户权益',num(p.series.at(-1))],['当前持仓',p.qty?p.position+(p.qty>0?' 多仓':' 空仓'):'空仓'],
-    ['持仓数量',p.qty?Math.abs(p.qty):'—'],['开仓均价',p.qty?num(p.entry):'—'],['止损 / 止盈',p.qty?num(p.stop)+' / '+num(p.target):'—']])}
-    <small>初始资金 1,000 USDT · 累计手续费 ${num(p.fees)} USDT · 净支付资金费 ${num(p.funding)} USDT</small></section>`:''
   const summary=Object.entries(measures).filter(([k])=>!paper||k!=='sharpe').map(([k,name])=>[name,val(k,m[k]),cls(k,m[k])])
-  if(paper)summary.splice(2,0,['累计盈亏',signed(m.gain)+num(p.series.at(-1)-1000)+' USDT',signClass(m.gain)])
-  const reasons={stop:'止损',target:'止盈',timeout_or_flip:'到期或反向',end:'回测结束',liquidation:'强平'}
+  if(paper)summary.splice(2,0,['累计盈亏',signed(m.gain)+num(p.series.at(-1)-p.series[0])+' USDT',signClass(m.gain)])
   return `<div class="subheader"><div><h2>${paper?'实时模拟':'历史回测'}</h2><small>${stamp(m.start)} — ${stamp(m.end)} UTC</small></div>
     ${paper?'<div class="flex">'+liveTime()+'</div>':periodControl()}</div>
+    ${paper?accountPanel(s,m):''}
     <section class="panel block performance">${tiles(summary)}
     <h3>累计收益率</h3><div class="plot"><svg role="img" aria-label="区间累计收益率折线图"></svg><div class="tip"></div></div>
     <small>${paper?'按 Gate 已收盘的小时行情独立模拟，包含浮动盈亏。页面每分钟检查已发布的快照，最大回撤含盘中估算。':
     '区间收益按期初权益计算，回撤按小时收盘权益计算。全期盘中最大回撤为 '+percent(s.intraday)+'。'}</small>
-    </section>${status}
-    <section class="panel ledger"><div class="subheader"><h2>平仓记录 <small>${m.count} 笔</small></h2>
-      ${m.count?'<button class="control" data-action="trades">'+icon('download',16)+'导出 CSV</button>':''}</div>
-    ${m.count?`<div class="tablewrap"><table><thead><tr>${['开仓时间 (UTC)','平仓时间 (UTC)','合约','方向','数量','开仓价','平仓价','退出原因','净盈亏 (USDT)'].map(t=>'<th>'+t+'</th>').join('')}</tr></thead>
-    <tbody>${[...m.trades].reverse().map(t=>`<tr><td>${stamp(t.start)}</td><td>${stamp(t.end)}</td><td>${t.asset}</td><td class="${signClass(t.qty)}">${t.qty>0?'多':'空'}</td><td>${Math.abs(t.qty)}</td><td>${num(t.entry)}</td><td>${num(t.price)}</td><td>${reasons[t.reason]}</td><td class="${signClass(t.pnl)}">${signed(t.pnl)+num(t.pnl)}</td></tr>`).join('')}</tbody></table></div>`:
-    '<div class="empty">所选区间内暂无平仓记录</div>'}</section>
+    </section>
+    ${paper?'':`<section class="panel ledger"><div class="subheader"><h2>平仓记录 <small>${m.count} 笔</small></h2>
+      ${exportTrades(m)}</div>${tradeTable(m)}</section>`}
     <p class="note">交易时间取成交所在小时的起始时刻。单边手续费 0.075%，单边滑点 0.02%，计入历史资金费。胜率按区间内平仓的完整交易计算。</p>`
 }
 function drawChart(){
@@ -365,7 +425,12 @@ document.addEventListener('click',e=>{
   }
   const {action,id,key,kind,i}=button.dataset
   switch(action){
-    case 'theme':theme=theme==='dark'?'light':'dark';storage.write('theme',theme);return setTheme()
+    case 'position-help':return positionHelp()
+    case 'closed':
+    case 'current':
+      positionHistory=action==='closed'
+      $('.account').outerHTML=accountPanel(selected,chartData)
+      return
     case 'help':return help()
     case 'close':return dialog.close()
     case 'refresh':return refresh(true)
@@ -399,6 +464,13 @@ document.addEventListener('click',e=>{
   state.index=0
   updateList()
 })
+document.addEventListener('change',e=>{
+  if(e.target.id==='price-basis'){
+    priceBasis=e.target.value
+    $('.account').outerHTML=accountPanel(selected,chartData)
+    $('#price-basis').focus({preventScroll:true})
+  }
+})
 document.addEventListener('input',e=>{
   if(e.target.type==='search'){state.q=e.target.value; state.index=0;updateList()}
 })
@@ -407,5 +479,5 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();$('input[type=search]').focus()
   }
 })
-window.addEventListener('hashchange',()=>{dialog.close();render();window.scrollTo(0,0)})
+window.addEventListener('hashchange',()=>{positionHistory=false;dialog.close();render();window.scrollTo(0,0)})
 render()

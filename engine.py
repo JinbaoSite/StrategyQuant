@@ -6,6 +6,8 @@ import numpy as np
 import pandas as pd
 
 HOUR = 3600
+FEE_RATE = 0.00075
+MAINTENANCE_RATE = 0.005
 SYMBOLS = ("BTC_USDT", "ETH_USDT")
 WINDOWS = (6, 12, 24, 48, 96, 192, 384, 768)
 
@@ -126,7 +128,7 @@ class Account:
         self.drawdown = max(self.drawdown, 1 - max(0, equity) / self.peak)
 
     def commission(self, value):
-        cost = abs(value) * 0.00075
+        cost = abs(value) * FEE_RATE
         self.fees += cost
         self.cash -= cost
 
@@ -162,7 +164,7 @@ class Account:
             if params.get("drawdown_budget", 0) > 0:
                 buffer = max(0., self.cash - 0.60 * self.peak)
                 budget = min(budget, params["drawdown_budget"] * buffer /
-                             (distance + self.entry * 2 * (0.00075 + 0.0002)))
+                             (distance + self.entry * 2 * (FEE_RATE + 0.0002)))
             lot = (0.0001, 0.01)[symbol]
             budget *= params.get(entry_key.replace("_threshold", "_size"), 1.)
             if 0 < params.get("loss_count", 0) <= self.consecutive_losses:
@@ -191,7 +193,7 @@ class Account:
             self.mark(self.cash + self.quantity * ((self.target if target_hit else favorable) - self.entry))
             trough = self.cash + self.quantity * (worst - self.entry)
             self.mark(trough)
-            if trough <= 0.005 * abs(self.quantity) * worst:
+            if trough <= MAINTENANCE_RATE * abs(self.quantity) * worst:
                 self.cash, self.quantity, reason = 0., 0., "liquidation"
             elif stop_hit:
                 reason, exit_at = "stop", self.stop

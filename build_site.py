@@ -10,9 +10,10 @@ import time
 
 import numpy as np
 import pandas as pd
+import requests
 
 import runner
-from engine import Account, features, HOUR, SYMBOLS, WINDOWS
+from engine import Account, features, HOUR, SYMBOLS, WINDOWS, FEE_RATE, MAINTENANCE_RATE
 
 ROOT = Path(__file__).resolve().parent
 RUN = ROOT / "research"
@@ -90,6 +91,25 @@ def load_market(symbol, end):
     return runner.validate(pd.concat(parts, ignore_index=True), np.arange(runner.START-2400*HOUR, end, HOUR))
 
 
+def mark_close(symbol, end):
+    """The same closed hour as the simulation. Missing marks must not block a replay."""
+    try:
+        response = requests.get(runner.API + "candlesticks", params={
+            "contract": "mark_" + symbol, "from": end - HOUR, "to": end - 1,
+            "interval": "1h",
+        }, timeout=(5, 10))
+        response.raise_for_status()
+        for row in response.json():
+            if int(row["t"]) == end - HOUR:
+                value = float(row["c"])
+                if np.isfinite(value) and value > 0:
+                    return value
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        pass
+    print(f"{symbol}: mark unavailable, using the hourly trade close")
+    return None
+
+
 def replay(inputs, report):
     bars, scores = features(inputs, report)
     account = Account()
@@ -102,6 +122,7 @@ def replay(inputs, report):
     return dict(series=[1000, *frame.equity.round(5).tolist()], trades=trades(frame),
                 position=SYMBOLS[account.asset].split("_")[0], qty=round(account.quantity, 5),
                 entry=account.entry, stop=account.stop, target=account.target,
+                cash=account.cash, opened=account.entered * HOUR if account.quantity else None,
                 fees=account.fees, funding=account.funding, drawdown=account.drawdown)
 
 
@@ -133,8 +154,12 @@ def main():
             raise ValueError("No completed simulation hours")
         with ThreadPoolExecutor(2) as pool:
             inputs = list(pool.map(lambda sym: load_market(sym, end), SYMBOLS))
+            marks = list(pool.map(lambda sym: mark_close(sym, end), SYMBOLS))
+        quotes = {sym.split("_")[0]: {"close": float(frame.c.iat[-1]), "mark": mark}
+                  for sym, frame, mark in zip(SYMBOLS, inputs, marks)}
         items = {k: replay(inputs, d) for k, d in reports.items()}
-        write("simulation", dict(start=runner.START, end=end, items=items))
+        write("simulation", dict(start=runner.START, end=end, quotes=quotes,
+                                 feeRate=FEE_RATE, maintenanceRate=MAINTENANCE_RATE, items=items))
         print("Simulation through", pd.Timestamp(end, unit="s", tz="UTC"), len(items), "strategies")
 
 

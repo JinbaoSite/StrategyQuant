@@ -2,7 +2,7 @@
 
 [打开策略排行榜](https://jinbaosite.github.io/StrategyQuant/) · [查看发布记录](https://github.com/JinbaoSite/StrategyQuant/actions/workflows/strategyquant-pages.yml)
 
-对比 25 个 BTC 和 ETH 永续合约策略。首页默认按最近 90 个回测日的收益率排序，支持切换区间、按回撤和夏普比率等指标排序、筛选、收藏及 CSV 导出。
+网站统一使用浅色主题。对比 25 个 BTC 和 ETH 永续合约策略。首页默认按最近 90 个回测日的收益率排序，支持切换区间、按回撤和夏普比率等指标排序、筛选、收藏及 CSV 导出。
 
 ![策略排行榜](StrategyQuant-preview.png)
 
@@ -13,6 +13,12 @@
 - **实时模拟** 使用 Gate 公开小时行情，从 2026-12-15 00:00 UTC 起为各策略独立模拟 1,000 USDT 的账户。展示权益、持仓、止盈止损和已平仓记录，不连接交易账户。
 
 回测区间曾用于筛选策略。历史回测和模拟结果均不代表未来收益。区间回撤按小时收盘权益计算，原报告全期回撤和模拟账户回撤包含盘中估算。胜率按区间内平仓的完整交易计算。夏普比率按 365 天年化，无风险利率设为 0。
+
+### 模拟账户与仓位
+
+桌面端显示仓位表，手机端显示持仓卡片。切换「当前仓位」和「历史仓位」可查看未平仓合约或已平仓明细。仓位默认采用同一小时的 Gate 标记价格，可切换为成交收盘价。缺少标记价格时自动使用收盘价并提示。账户权益和收益曲线始终按成交收盘价计算。
+
+仓位价值和未实现盈亏参考 [Gate 仓位价值说明](https://www.gate.com/zh/help/futures/futures/22147/position-value-calculation) 与 [Gate 合约盈亏和收益率说明](https://www.gate.com/zh/help/futures/perpetual/22155/Instructions-of-PNL-Calculation)。杠杆标签显示策略上限，预估保证金使用开仓价值、杠杆上限和模拟手续费计算。预估强平价基于本模拟器的单仓全额权益规则及 0.5% 维持保证金率，仅供理解模拟结果。
 
 ## 本地预览
 
