@@ -6,7 +6,7 @@ const markets = {all:'全部市场', crypto:'加密货币', us:'美股'}
 const periods = {30:'近 30 天',90:'近 90 天',180:'近 180 天',365:'近 1 年',0:'全部'}
 const measures = {gain:'收益率', dd:'最大回撤', sharpe:'夏普比率', win:'胜率', count:'交易次数'}
 const sections = {overview:['diagram','策略概览'], history:['chart','历史回测'], paper:['pulse','实时模拟']}
-const pages = {rank:['trophy','策略排行'], paper:['pulse','模拟跟踪']}
+const pages = {rank:['trophy','策略排行'], paper:['pulse','实盘模拟']}
 const items = strategies.items
 let live = window.simulation
 let page, selected, section, chartData
@@ -97,7 +97,7 @@ function liveTime(){
 function leaderboard(){
   const paper=page==='paper'
   main.innerHTML=`<div class="titlebar">
-    <div class="title"><h1>${paper?'模拟跟踪':'策略排行榜'}</h1>
+    <div class="title"><h1>${paper?'实盘模拟':'策略排行榜'}</h1>
     ${paper?liveTime():'<span class="time">'+icon('clock',15)+'回测截至 '+date(strategies.end-DAY)+'</span>'}</div>
     ${paper?'<span class="time">起始资金 1,000 USDT · 每 5 分钟模拟</span>':periodControl()}
     </div>
@@ -340,7 +340,7 @@ function help(){
     <dt>收益率与回撤</dt><dd>收益率为区间权益变化除以期初权益，含浮动盈亏。最大回撤取此前峰值到后续低点的最大跌幅。回测榜按小时收盘权益计算，模拟榜含小时内高低价估算。回测曲线每 6 小时采样一次，模拟曲线在切换后保留最近 7 天的 5 分钟数据，更早的记录按小时展示。</dd>
     <dt>夏普比率</dt><dd>日收益率均值除以样本标准差，再乘以 √365，无风险利率按 0 计算。无波动时显示“—”。</dd>
     <dt>胜率与交易次数</dt><dd>区间内净盈利的平仓笔数占全部平仓笔数的比例。没有平仓时胜率显示“—”。</dd>
-    <dt>模拟跟踪</dt><dd>每个策略从 ${stamp(live.start)} UTC 以 1,000 USDT 空仓起算，自 ${stamp(live.switch||live.start)} UTC 起按 5 分钟收盘行情回放。每个决策时点仅在对应小时的第一根 5 分钟线上判断入场，逐小时更新跟踪止损。页面显示最近发布的快照，不涉及实际下单。</dd>
+    <dt>实盘模拟</dt><dd>每个策略从 ${stamp(live.start)} UTC 以 1,000 USDT 空仓起算，自 ${stamp(live.switch||live.start)} UTC 起按 5 分钟收盘行情回放。每个决策时点仅在对应小时的第一根 5 分钟线上判断入场，逐小时更新跟踪止损。页面显示最近发布的快照，不涉及实际下单。</dd>
     <dt>研究说明</dt><dd>策略中文名用于展示，原始试验编号保留在详情页。回测区间曾多次用于参数筛选，历史表现可能高估未来收益。</dd></dl>`)
 }
 function download(rows,name){
