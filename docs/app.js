@@ -445,34 +445,50 @@ function exportList(){
       ...keys.map(k=>val(k,m[k]).replaceAll(',','').replace(/^\+/,''))])],pages[page][1]+'-'+date(list[0].end))
 }
 let pending=false
+let retryApiAfter=0
+async function fetchSnapshot(url,headers={}){
+  const controller=new AbortController()
+  const timeout=setTimeout(()=>controller.abort(),10000)
+  try{
+    const response=await fetch(url,{cache:'no-store',signal:controller.signal,headers})
+    if(!response.ok){
+      if(response.status===429 || response.status===403)retryApiAfter=Date.now()+300000
+      throw Error('snapshot unavailable')
+    }
+    const next=await response.json()
+    if(next.interval!==60 || next.start!==live.start || !Number.isFinite(next.updatedAt) ||
+       !Number.isFinite(next.end) || !Array.isArray(next.times) || next.times.at(-1)!==next.end ||
+       !items.every(s=>next.items?.[s.id]?.series?.length===next.times.length &&
+          Array.isArray(next.items[s.id].trades)) || !next.quotes?.BTC || !next.quotes?.ETH)
+      throw Error('invalid snapshot')
+    return next
+  }finally{clearTimeout(timeout)}
+}
 async function refresh(manual){
   if(pending || location.protocol==='file:'){
     if(manual && location.protocol==='file:')notify('离线预览使用内置快照')
     return
   }
   pending=true
-  const controller=new AbortController()
-  const timeout=setTimeout(()=>controller.abort(),12000)
   try{
     const version=Date.now()
-    const response=await fetch('https://raw.githubusercontent.com/JinbaoSite/StrategyQuant/live/simulation.json?v='+version,
-      {cache:'no-store',signal:controller.signal})
-    if(!response.ok)throw Error('snapshot unavailable')
-    const next=await response.json()
-    if(next.interval!==60 || next.start!==live.start || !Number.isFinite(next.updatedAt) ||
-       !Array.isArray(next.times) || next.times.at(-1)!==next.end ||
-       !items.every(s=>next.items?.[s.id]?.series?.length===next.times.length &&
-          Array.isArray(next.items[s.id].trades)) || !next.quotes?.BTC || !next.quotes?.ETH)
-      throw Error('invalid snapshot')
+    let next=await fetchSnapshot('https://raw.githubusercontent.com/JinbaoSite/StrategyQuant/live/simulation.json?v='+version).catch(()=>null)
+    // The raw CDN may retain an old branch tip even with a fresh query string.
+    const expected=Math.floor((version/1000-30)/60)*60
+    if(version>=retryApiAfter && (!next || next.end<expected)){
+      const direct=await fetchSnapshot('https://api.github.com/repos/JinbaoSite/StrategyQuant/contents/simulation.json?ref=live&v='+version,
+        {Accept:'application/vnd.github.raw+json'}).catch(()=>null)
+      if(direct && (!next || direct.end>next.end))next=direct
+    }
+    if(!next)throw Error('snapshot unavailable')
     if(next.end>live.end || (next.end===live.end && next.updatedAt>(live.updatedAt||0))){
       live=window.simulation=next
       if(section==='paper'||(!selected&&page==='paper'))render()
       if(manual)notify('模拟数据已更新')
-    }else if(manual)notify('已是最新发布的快照')
+    }else if(manual)notify(live.end<expected?'暂未获取到更新的行情':'已是最新发布的快照')
   }catch{
     if(manual)notify('更新失败，保留当前快照')
   }finally{
-    clearTimeout(timeout)
     pending=false
     if($('.dot') && !$('.dot.stale') && Date.now()/1000-live.end>180)render()
   }

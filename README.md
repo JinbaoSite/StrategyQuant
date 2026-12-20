@@ -47,4 +47,4 @@ tail -f .live/live.log
 
 - 每个新时点只提交 [live 分支的 simulation.json](https://github.com/JinbaoSite/StrategyQuant/blob/live/simulation.json)。该分支独立于 main，无需切换分支或修改暂存区。仅发布模拟汇总、持仓、交易和曲线。日志、缓存、模型权重不上传。
 - [Pages 工作流](.github/workflows/strategyquant-pages.yml) 仅在推送 main 或手动触发时测试并发布 docs/，不定时获取行情或计算策略。部署时内置的 docs/simulation.js 用于初次加载和离线回退。用 `python3 build_site.py --only simulation` 可单独更新内置快照。
-- 在线模拟页打开时、每分钟及切回前台时从 GitHub 读取数据。请求失败保留当前结果，行情超过 3 分钟显示延迟。更新时间是快照实际生成时间，行情截止时间是最近完整分钟的终点。模拟详情使用北京时间，历史回测与 CSV 导出使用 UTC。最近 7 天保留原始采样间隔，更早的曲线按小时展示。
+- 在线模拟页打开时、每分钟及切回前台时从 GitHub 读取数据。若原始文件缓存滞后则尝试 GitHub Contents API。请求失败保留当前结果，行情超过 3 分钟显示延迟。更新时间是快照实际生成时间，行情截止时间是最近完整分钟的终点。模拟详情使用北京时间，历史回测与 CSV 导出使用 UTC。最近 7 天保留原始采样间隔，更早的曲线按小时展示。
