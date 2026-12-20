@@ -1,0 +1,52 @@
+name: StrategyQuant Pages
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '12 * * * *'
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: strategyquant-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Refresh hourly paper accounts
+        id: refresh
+        continue-on-error: ${{ github.event_name == 'push' }}
+        env:
+          SQ_MODELS: ${{ secrets.SQ_MODELS }}
+        run: python build_site.py --only simulation
+      - if: steps.refresh.outcome == 'failure' && github.event_name == 'push'
+        run: echo "::warning::Publishing the checked-in snapshot because the market refresh failed."
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

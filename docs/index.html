@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="比较 BTC 和 ETH 永续策略的历史表现、交易逻辑与逐小时模拟结果。">
+  <title>策略排行榜 · StrategyQuant</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./strategies.js"></script>
+  <script defer src="./simulation.js"></script>
+  <script defer src="./art.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header><div class="wrap header">
+    <a href="#/" class="brand"><img src="./mark.svg" alt="" width="36" height="36">StrategyQuant</a>
+    <nav></nav>
+    <div class="actions">
+      <button data-action="help" id="help" title="指标说明" aria-label="指标说明"></button>
+      <i></i><button class="square" data-action="theme" id="theme"></button>
+    </div>
+  </div></header>
+  <main class="wrap"><noscript>请开启 JavaScript 查看策略数据。</noscript></main>
+  <footer class="wrap">StrategyQuant &nbsp; · &nbsp; 历史区间曾用于策略筛选，回测和模拟结果均不代表未来收益。</footer>
+  <dialog id="dialog"></dialog>
+  <div id="message" role="status"></div>
+</body>
+</html>
