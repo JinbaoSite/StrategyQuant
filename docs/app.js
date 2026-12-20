@@ -92,7 +92,7 @@ function periodControl(){
 }
 const beijing = t => stamp(t+8*3600)
 function liveTime(){
-  const stale = Date.now()/1000-live.end>180
+  const stale = Date.now()/1000-live.end>600
   const updated = live.updatedAt ? '更新于 '+beijing(live.updatedAt) : '数据截至 '+beijing(live.end)
   return `<span class="time"><i class="dot ${stale?'stale':''}"></i>${stale?'行情延迟 · ':''}${updated} 北京时间</span><button class="square" data-action="refresh" aria-label="检查更新" title="检查更新">${icon('refresh',16)}</button>`
 }
@@ -101,7 +101,7 @@ function leaderboard(){
   main.innerHTML=`<div class="titlebar">
     <div class="title"><h1>${paper?'实盘模拟':'策略排行榜'}</h1>
     ${paper?liveTime():'<span class="time">'+icon('clock',15)+'回测截至 '+date(strategies.end-DAY)+'</span>'}</div>
-    ${paper?'<span class="time">起始资金 1,000 USDT · 每分钟模拟</span>':periodControl()}
+    ${paper?'<span class="time">起始资金 1,000 USDT · 每分钟模拟 · 每 5 分钟发布</span>':periodControl()}
     </div>
     <section class="panel ranking">
       <div class="toolbar">
@@ -345,7 +345,7 @@ function performance(s,paper){
     ${paper?accountPanel(s,m):''}
     <section class="panel block performance">${tiles(summary)}
     <h3>累计收益率</h3><div class="plot"><svg role="img" aria-label="区间累计收益率折线图"></svg><div class="tip"></div></div>
-    <small>${paper?'每分钟按已收盘行情模拟，计入浮动盈亏和盘中回撤。信号仍按小时线计算。页面每分钟检查更新。':
+    <small>${paper?'每分钟按已收盘行情模拟，计入浮动盈亏和盘中回撤。信号仍按小时线计算。每 5 分钟发布一次，页面每分钟检查更新。':
     '区间收益按期初权益计算，回撤按小时收盘权益计算。全期盘中最大回撤为 '+percent(s.intraday)+'。'}</small>
     </section>
     ${paper?'':`<section class="panel ledger"><div class="subheader"><h2>平仓记录 <small>${m.count} 笔</small></h2>
@@ -445,17 +445,17 @@ function exportList(){
       ...keys.map(k=>val(k,m[k]).replaceAll(',','').replace(/^\+/,''))])],pages[page][1]+'-'+date(list[0].end))
 }
 let pending=false
-let retryApiAfter=0
-async function fetchSnapshot(url,headers={}){
+async function fetchSnapshot(){
   const controller=new AbortController()
   const timeout=setTimeout(()=>controller.abort(),10000)
   try{
-    const response=await fetch(url,{cache:'no-store',signal:controller.signal,headers})
-    if(!response.ok){
-      if(response.status===429 || response.status===403)retryApiAfter=Date.now()+300000
-      throw Error('snapshot unavailable')
-    }
-    const next=await response.json()
+    const response=await fetch('./simulation.js?v='+Date.now(),
+      {cache:'no-store',signal:controller.signal})
+    if(!response.ok)throw Error('snapshot unavailable')
+    const source=(await response.text()).trim()
+    const prefix='window.simulation='
+    if(!source.startsWith(prefix)||!source.endsWith(';'))throw Error('invalid snapshot format')
+    const next=JSON.parse(source.slice(prefix.length,-1))
     if(next.interval!==60 || next.start!==live.start || !Number.isFinite(next.updatedAt) ||
        !Number.isFinite(next.end) || !Array.isArray(next.times) || next.times.at(-1)!==next.end ||
        !items.every(s=>next.items?.[s.id]?.series?.length===next.times.length &&
@@ -471,16 +471,8 @@ async function refresh(manual){
   }
   pending=true
   try{
-    const version=Date.now()
-    let next=await fetchSnapshot('https://raw.githubusercontent.com/JinbaoSite/StrategyQuant/live/simulation.json?v='+version).catch(()=>null)
-    // The raw CDN may retain an old branch tip even with a fresh query string.
-    const expected=Math.floor((version/1000-30)/60)*60
-    if(version>=retryApiAfter && (!next || next.end<expected)){
-      const direct=await fetchSnapshot('https://api.github.com/repos/JinbaoSite/StrategyQuant/contents/simulation.json?ref=live&v='+version,
-        {Accept:'application/vnd.github.raw+json'}).catch(()=>null)
-      if(direct && (!next || direct.end>next.end))next=direct
-    }
-    if(!next)throw Error('snapshot unavailable')
+    const next=await fetchSnapshot()
+    const expected=Math.floor((Date.now()/1000-90)/300)*300
     if(next.end>live.end || (next.end===live.end && next.updatedAt>(live.updatedAt||0))){
       live=window.simulation=next
       if(section==='paper'||(!selected&&page==='paper'))render()
@@ -490,7 +482,7 @@ async function refresh(manual){
     if(manual)notify('更新失败，保留当前快照')
   }finally{
     pending=false
-    if($('.dot') && !$('.dot.stale') && Date.now()/1000-live.end>180)render()
+    if($('.dot') && !$('.dot.stale') && Date.now()/1000-live.end>600)render()
   }
 }
 function checkSnapshot(){

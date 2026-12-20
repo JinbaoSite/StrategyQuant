@@ -37,7 +37,7 @@ tail -f .live/live.log
 ./run.sh stop
 ```
 
-启动脚本通过 nohup 在后台运行 live.py。文件锁防止重复启动。普通主机关闭终端后仍可运行，重启机器后需再次启动。若运行环境会清理脱离会话的进程，用 `./run.sh wait` 保持启动会话，回收会话也会结束任务。日志按北京时间每日轮转，保留 30 份。启动错误见 .live/console.log。手动运行一次并推送可用 `python3 live.py --once`。
+启动脚本通过 nohup 在后台运行 live.py。文件锁防止重复启动。普通主机关闭终端后仍可运行，重启机器后需再次启动。若运行环境会清理脱离会话的进程，用 `./run.sh wait` 保持启动会话，回收会话也会结束任务。日志按北京时间每日轮转，保留 30 份。启动错误见 .live/console.log。手动执行一轮并按相同的 5 分钟规则检查发布可用 `python3 live.py --once`。
 
 每分钟第 15 秒采集 Gate 的 BTC_USDT 和 ETH_USDT 永续合约最新已收盘分钟线、资金费和标记价格。两个策略使用同一份行情独立记账。UTC 2026-12-20 10:00 前使用归档小时线，至 11:20 使用归档 5 分钟线，此后按分钟检查止盈、止损、强平和权益。每 8 小时使用上个完整小时的信号判断入场和反向退出，跟踪止损逐小时更新。资金费只在结算时段首根行情计入。
 
@@ -45,6 +45,7 @@ tail -f .live/live.log
 
 ## GitHub 与页面
 
-- 每个新时点只提交 [live 分支的 simulation.json](https://github.com/JinbaoSite/StrategyQuant/blob/live/simulation.json)。该分支独立于 main，无需切换分支或修改暂存区。仅发布模拟汇总、持仓、交易和曲线。日志、缓存、模型权重不上传。
-- [Pages 工作流](.github/workflows/strategyquant-pages.yml) 仅在推送 main 或手动触发时测试并发布 docs/，不定时获取行情或计算策略。部署时内置的 docs/simulation.js 用于初次加载和离线回退。用 `python3 build_site.py --only simulation` 可单独更新内置快照。
-- 在线模拟页打开时、每分钟及切回前台时从 GitHub 读取数据。若原始文件缓存滞后则尝试 GitHub Contents API。请求失败保留当前结果，行情超过 3 分钟显示延迟。更新时间是快照实际生成时间，行情截止时间是最近完整分钟的终点。模拟详情使用北京时间，历史回测与 CSV 导出使用 UTC。最近 7 天保留原始采样间隔，更早的曲线按小时展示。
+- 本地每分钟计算，按整点后的 00、05、10 … 55 分钟向 [main 分支](https://github.com/JinbaoSite/StrategyQuant/commits/main/) 发布。每个 5 分钟时段最多一次，首轮或失败恢复时补发当前时段最新结果。发布在单独的线程执行。即使 GitHub 暂时不可用，本地仍按分钟运行。
+- 每次只更新 [docs/simulation.js](docs/simulation.js)。快照保留中间每分钟的权益点和成交记录。发布程序以远端 main 为基础，用临时 Git 暂存区生成提交，常规推送，遇到并发变更时下轮重新读取远端。仅当工作区跟踪文件干净且本地 main 与发布前远端一致时，自动快进本地分支。日志、缓存和模型权重不上传。旧 live 分支仅供查阅历史。
+- [Pages 工作流](.github/workflows/strategyquant-pages.yml) 由 main 推送或手动操作触发。仅更新模拟快照时直接部署 docs/，其他代码更新会先执行测试。GitHub 上没有定时任务。
+- 在线模拟页直接读取同站的 simulation.js。打开、切回前台及每分钟检查一次，部署和缓存可能造成短暂延迟。请求失败时保留当前快照，行情超过 10 分钟显示延迟。更新时间为实际生成时间，行情截止时间为最后一个完整分钟的终点。模拟详情使用北京时间，历史回测与 CSV 导出使用 UTC。最近 7 天保留原始采样间隔，更早的曲线按小时展示。

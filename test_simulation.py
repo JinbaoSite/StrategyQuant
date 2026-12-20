@@ -85,41 +85,53 @@ class PublicationTests(unittest.TestCase):
             seed = pd.read_csv(runner.ROOT / 'seed' / (symbol+'-5m.csv'))
             runner.validate(seed, stamps[:-3])
 
-    def test_same_minute_and_out_of_order_never_republished(self):
+    def test_same_slot_and_out_of_order_never_republished(self):
         pub = live.Publisher()
-        pub.head, pub.end = "existing", 3600
+        pub.end = 3600
         with patch.object(live, "git") as git:
-            for end in [3600, 3540]:
+            for end in [3540, 3600, 3660, 3720, 3780, 3840]:
                 pub.publish({"end":end}, "{}")
             git.assert_not_called()
 
     def test_push_error_resyncs_on_retry(self):
         pub = live.Publisher()
-        pub.head, pub.end = "existing", 3600
-        with patch.object(live, "git", side_effect=["blob","tree","commit",RuntimeError()]):
+        saved = 'window.simulation={"end":3600};'
+        with patch.object(live, "git", side_effect=["","head",saved,"blob","","","tree","commit",
+                                                  RuntimeError(), "", "head2", 'window.simulation={"end":3900};']) as git:
             with self.assertRaises(RuntimeError):
-                pub.publish({"end":3660}, "{}")
-        self.assertIsNone(pub.head)
-        self.assertEqual(pub.end, 3600)
+                pub.publish({"end":3900}, "{}")
+            self.assertEqual(pub.end, 3600)
+            pub.publish({"end":3960}, "{}")
+            self.assertEqual(pub.end, 3900)
+            self.assertEqual(sum(c.args[0]=='push' for c in git.call_args_list),1)
 
     def test_real_git_restart_and_index_isolation(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(live, 'ROOT', Path(folder)):
             origin = Path(folder) / 'origin.git'
             subprocess.run(['git','init','--bare','-q',origin],check=True)
-            live.git('init','-q')
+            live.git('init','-q','-b','main')
             live.git('config','user.email','test@example.org')
             live.git('config','user.name','Test')
             live.git('remote','add','origin',str(origin))
+            (Path(folder)/'docs').mkdir()
+            (Path(folder)/live.FILE).write_text('window.simulation={"end":3300};')
+            (Path(folder)/'app').write_text('keep')
+            live.git('add','docs','app')
+            live.git('commit','-qm','base')
+            live.git('push','origin','main')
+            live.Publisher().publish({"end":3600}, '{"end":3600}')
+            self.assertEqual(live.git('rev-parse','HEAD'),live.git('rev-parse',live.REMOTE))
             (Path(folder)/'unrelated').write_text('private')
             live.git('add','unrelated')
-            for end in [3600, 3600, 3660]:
+            for end in [3600, 3660, 3840, 3900, 3960, 4020]:
                 snap = {"end": end}
                 live.Publisher().publish(snap, json.dumps(snap))
-            ref = 'refs/remotes/origin/live'
-            self.assertEqual(live.git('rev-list','--count',ref),'2')
-            self.assertEqual(live.git('ls-tree','--name-only',ref),'simulation.json')
-            self.assertEqual(live.git('ls-files'),'unrelated')
-            self.assertEqual(json.loads(live.git('show',ref+':simulation.json'))['end'],3660)
+            ref = live.REMOTE
+            self.assertEqual(live.git('rev-list','--count',ref),'3')
+            self.assertEqual(live.git('ls-tree','-r','--name-only',ref).splitlines(),['app',live.FILE])
+            self.assertEqual(live.git('diff','--cached','--name-only'),'unrelated')
+            self.assertEqual(live.git('show',ref+':app'),'keep')
+            self.assertEqual(live.git('show',ref+':'+live.FILE),'window.simulation={"end": 3900};')
 
     def test_incomplete_result_cannot_be_pushed(self):
         with patch.object(live.time,'time',return_value=3676), \
@@ -127,7 +139,7 @@ class PublicationTests(unittest.TestCase):
                 patch.object(build_site, 'simulate', return_value={'items':{},'end':3660}) as sim, \
                 patch.object(live.Publisher, 'publish') as push:
             with self.assertRaises(ValueError):
-                live.tick(live.Publisher())
+                live.tick(push)
             sim.assert_called_once_with({},3660)
             push.assert_not_called()
 
