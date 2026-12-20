@@ -92,7 +92,7 @@ function periodControl(){
 }
 const beijing = t => stamp(t+8*3600)
 function liveTime(){
-  const stale = Date.now()/1000-live.end>900
+  const stale = Date.now()/1000-live.end>180
   const updated = live.updatedAt ? '更新于 '+beijing(live.updatedAt) : '数据截至 '+beijing(live.end)
   return `<span class="time"><i class="dot ${stale?'stale':''}"></i>${stale?'行情延迟 · ':''}${updated} 北京时间</span><button class="square" data-action="refresh" aria-label="检查更新" title="检查更新">${icon('refresh',16)}</button>`
 }
@@ -101,7 +101,7 @@ function leaderboard(){
   main.innerHTML=`<div class="titlebar">
     <div class="title"><h1>${paper?'实盘模拟':'策略排行榜'}</h1>
     ${paper?liveTime():'<span class="time">'+icon('clock',15)+'回测截至 '+date(strategies.end-DAY)+'</span>'}</div>
-    ${paper?'<span class="time">起始资金 1,000 USDT · 每 5 分钟模拟</span>':periodControl()}
+    ${paper?'<span class="time">起始资金 1,000 USDT · 每分钟模拟</span>':periodControl()}
     </div>
     <section class="panel ranking">
       <div class="toolbar">
@@ -178,7 +178,7 @@ function strategyFlow(s){
   return `<div class="flow" tabindex="0" role="region" aria-label="策略流程图，可横向滚动">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 778" role="img" aria-labelledby="flow-title flow-desc">
       <title id="flow-title">${s.name}执行流程</title>
-      <desc id="flow-desc">每五分钟读取收盘数据。空仓时在决策点判断入场，有仓位时检查退出，结算后继续下一周期。</desc>
+      <desc id="flow-desc">每分钟读取收盘数据。空仓时在决策点判断入场，有仓位时检查退出，结算后继续下一周期。</desc>
       <defs><marker id="flow-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
         <path d="M0 0L8 4L0 8Z" fill="var(--muted)"/></marker></defs>
       <g fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#flow-arrow)">
@@ -195,7 +195,7 @@ function strategyFlow(s){
         ${label(290,194,'否 · 空仓')}${label(674,194,'是 · 持仓')}
         ${label(59,301,'否')}${label(251,385,'是')}
         ${label(416,529,'否 · 继续持仓')}${label(734,602,'是')}
-        ${label(835,93,'下一根 5 分钟线')}
+        ${label(835,93,'下一根 1 分钟线')}
       </g>
       ${node(480,27,'start','启动或恢复账户')}
       ${node(480,105,'data','读取 BTC、ETH 已收盘行情','使用上一完整小时的模型与动量分数')}
@@ -260,7 +260,7 @@ function openPosition(s,p,quote){
   return `<dl class="position-grid">${fields.map(([k,label,value])=>
     `<div class="pos-${k}"><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
     <div class="pos-foot"><span>${icon('clock',14)}开仓于 ${beijing(p.opened)} 北京时间</span>
-    <span>${quote.mark==null?'标记价格暂缺，按 5 分钟收盘价估值':'按 5 分钟'+(v.useMark?'标记价格':'收盘价')+'估值'} · 金额单位 USDT</span></div>`
+    <span>${quote.mark==null?'标记价格暂缺，按 1 分钟收盘价估值':'按 1 分钟'+(v.useMark?'标记价格':'收盘价')+'估值'} · 金额单位 USDT</span></div>`
 }
 
 const exitReasons={stop:'止损',target:'止盈',timeout_or_flip:'到期或反向',end:'回测结束',liquidation:'强平'}
@@ -316,7 +316,7 @@ function accountPanel(s,m){
 function positionHelp(){
   modal('仓位说明',`<dl>
     <dt>模拟全仓与杠杆</dt><dd>一个账户只持有一个合约，全部余额参与风险计算。合约旁显示策略的杠杆上限，实际仓位由风险预算决定。</dd>
-    <dt>标记价格与收盘价</dt><dd>两种价格均取 Gate 最近一根已收盘的 5 分钟线。切换价格会重算仓位价值、未实现盈亏和仓位收益率。账户权益与收益曲线始终按成交收盘价计算。</dd>
+    <dt>标记价格与收盘价</dt><dd>两种价格均取 Gate 最近一根已收盘的 1 分钟线。切换价格会重算仓位价值、未实现盈亏和仓位收益率。账户权益与收益曲线始终按成交收盘价计算。</dd>
     <dt>未实现盈亏与收益率</dt><dd>未实现盈亏等于带方向的持仓量乘以估值价格与开仓均价之差。仓位收益率等于未实现盈亏除以预估保证金。手续费和资金费已计入账户余额。</dd>
     <dt>预估保证金与强平价</dt><dd>预估保证金按开仓价值除以策略杠杆上限，再加按开仓价值估算的平仓手续费。预估强平价为模拟权益降至仓位价值 ${percent(live.maintenanceRate)} 时对应的价格，无正数解时显示“—”。两项均为模拟估算，不代表交易所实际清算结果。</dd>
   </dl>`)
@@ -345,7 +345,7 @@ function performance(s,paper){
     ${paper?accountPanel(s,m):''}
     <section class="panel block performance">${tiles(summary)}
     <h3>累计收益率</h3><div class="plot"><svg role="img" aria-label="区间累计收益率折线图"></svg><div class="tip"></div></div>
-    <small>${paper?'每 5 分钟按已收盘行情模拟，计入浮动盈亏和盘中回撤。信号仍按小时线计算。页面每分钟检查更新。':
+    <small>${paper?'每分钟按已收盘行情模拟，计入浮动盈亏和盘中回撤。信号仍按小时线计算。页面每分钟检查更新。':
     '区间收益按期初权益计算，回撤按小时收盘权益计算。全期盘中最大回撤为 '+percent(s.intraday)+'。'}</small>
     </section>
     ${paper?'':`<section class="panel ledger"><div class="subheader"><h2>平仓记录 <small>${m.count} 笔</small></h2>
@@ -422,10 +422,10 @@ function filter(){
 function help(){
   modal('指标说明',`<dl>
     <dt>数据范围</dt><dd>Gate BTC、ETH USDT 永续合约。历史回测覆盖 2025-01-01 至 ${date(strategies.end-DAY)}，近 N 天从回测末日向前计算。实时模拟详情使用北京时间，历史回测和导出文件使用 UTC。</dd>
-    <dt>收益率与回撤</dt><dd>收益率为区间权益变化除以期初权益，含浮动盈亏。最大回撤取此前峰值到后续低点的最大跌幅。回测榜按小时收盘权益计算，模拟榜含小时内高低价估算。回测曲线每 6 小时采样一次，模拟曲线在切换后保留最近 7 天的 5 分钟数据，更早的记录按小时展示。</dd>
+    <dt>收益率与回撤</dt><dd>收益率为区间权益变化除以期初权益，含浮动盈亏。最大回撤取此前峰值到后续低点的最大跌幅。回测榜按小时收盘权益计算，模拟榜含小时内高低价估算。回测曲线每 6 小时采样一次，模拟曲线在切换后保留最近 7 天的 1 分钟数据，更早的记录按小时展示。</dd>
     <dt>夏普比率</dt><dd>日收益率均值除以样本标准差，再乘以 √365，无风险利率按 0 计算。无波动时显示“—”。</dd>
     <dt>胜率与交易次数</dt><dd>区间内净盈利的平仓笔数占全部平仓笔数的比例。没有平仓时胜率显示“—”。</dd>
-    <dt>实盘模拟</dt><dd>每个策略从 ${stamp(live.start)} UTC 以 1,000 USDT 空仓起算，自 ${stamp(live.switch||live.start)} UTC 起按 5 分钟收盘行情回放。每个决策时点仅在对应小时的第一根 5 分钟线上判断入场，逐小时更新跟踪止损。页面显示最近发布的快照，不涉及实际下单。</dd>
+    <dt>实盘模拟</dt><dd>每个策略从 ${stamp(live.start)} UTC 以 1,000 USDT 空仓起算，自 ${stamp(live.switch||live.start)} UTC 起按 1 分钟收盘行情回放。每个决策时点仅在对应小时的第一根 1 分钟线上判断入场，逐小时更新跟踪止损。页面显示最近发布的快照，不涉及实际下单。</dd>
     <dt>研究说明</dt><dd>策略中文名用于展示，原始试验编号保留在详情页。回测区间曾多次用于参数筛选，历史表现可能高估未来收益。</dd></dl>`)
 }
 function download(rows,name){
@@ -445,26 +445,37 @@ function exportList(){
       ...keys.map(k=>val(k,m[k]).replaceAll(',','').replace(/^\+/,''))])],pages[page][1]+'-'+date(list[0].end))
 }
 let pending=false
-function refresh(manual){
-  if(pending)return
-  pending=true
-  const tag=document.createElement('script')
-  tag.src='./simulation.js?v='+Date.now()
-  tag.onload=()=>{
-    tag.remove()
-    pending=false
-    const next=window.simulation
-    if(next.end>live.end || (next.end===live.end && (next.updatedAt||0)>(live.updatedAt||0))){
-      live=window.simulation
-      if(section==='paper'||(!selected&&page==='paper'))render()
-      notify('模拟数据已更新')
-    }else {
-      if($('.dot') && !$('.dot.stale') && Date.now()/1000-live.end>900)render()
-      if(manual)notify('已是最新发布的快照')
-    }
+async function refresh(manual){
+  if(pending || location.protocol==='file:'){
+    if(manual && location.protocol==='file:')notify('离线预览使用内置快照')
+    return
   }
-  tag.onerror=()=>{tag.remove();pending=false;if(manual)notify('更新失败，保留当前快照')}
-  document.head.append(tag)
+  pending=true
+  const controller=new AbortController()
+  const timeout=setTimeout(()=>controller.abort(),12000)
+  try{
+    const version=Date.now()
+    const response=await fetch('https://raw.githubusercontent.com/JinbaoSite/StrategyQuant/live/simulation.json?v='+version,
+      {cache:'no-store',signal:controller.signal})
+    if(!response.ok)throw Error('snapshot unavailable')
+    const next=await response.json()
+    if(next.interval!==60 || next.start!==live.start || !Number.isFinite(next.updatedAt) ||
+       !Array.isArray(next.times) || next.times.at(-1)!==next.end ||
+       !items.every(s=>next.items?.[s.id]?.series?.length===next.times.length &&
+          Array.isArray(next.items[s.id].trades)) || !next.quotes?.BTC || !next.quotes?.ETH)
+      throw Error('invalid snapshot')
+    if(next.end>live.end || (next.end===live.end && next.updatedAt>(live.updatedAt||0))){
+      live=window.simulation=next
+      if(section==='paper'||(!selected&&page==='paper'))render()
+      if(manual)notify('模拟数据已更新')
+    }else if(manual)notify('已是最新发布的快照')
+  }catch{
+    if(manual)notify('更新失败，保留当前快照')
+  }finally{
+    clearTimeout(timeout)
+    pending=false
+    if($('.dot') && !$('.dot.stale') && Date.now()/1000-live.end>180)render()
+  }
 }
 function checkSnapshot(){
   if(!document.hidden&&(section==='paper'||(!selected&&page==='paper')))refresh(false)

@@ -1,5 +1,8 @@
-"""Offline execution and publication checks for the five-minute simulation."""
+"""Offline execution and publication checks for the one-minute simulation."""
 import json
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -22,7 +25,7 @@ def tick(account, t, *, low=99, high=101, close=100, rate=0, score=2):
     return account.step(t, bars, bars, np.array([score, 0.]), PARAMS, 0., interval=STEP)
 
 
-class FiveMinuteTests(unittest.TestCase):
+class MinuteTests(unittest.TestCase):
     def test_entry_stop_and_no_reentry_during_same_hour(self):
         account = Account()
         self.assertGreater(tick(account, 0)["entry_quantity"], 0)
@@ -66,37 +69,67 @@ class FiveMinuteTests(unittest.TestCase):
                 build_site.update({})
             write.assert_not_called()
 
-    def test_missing_five_minutes_rejected(self):
+    def test_missing_minute_rejected(self):
         with self.assertRaises(ValueError):
             runner.validate(pd.DataFrame({'t':[0,2*STEP]}), np.arange(0,3*STEP,STEP))
 
 
-@patch.object(live.time, "time", return_value=3600+90)
-@patch.object(live, "published", return_value=3300)
-@patch.object(live, "gh")
-class MonitorTests(unittest.TestCase):
-    def test_fresh_snapshot_needs_no_dispatch(self, gh, published, clock):
-        published.return_value = 3600
-        live.ensure_update()
-        gh.assert_not_called()
+class PublicationTests(unittest.TestCase):
+    def test_cutover_preserves_legacy_clock(self):
+        end = runner.MINUTE_START + STEP*3
+        stamps = runner.timeline(end)
+        self.assertEqual(STEP, 60)
+        self.assertEqual(stamps[-4:], [runner.MINUTE_START-300, runner.MINUTE_START,
+                                      runner.MINUTE_START+60, runner.MINUTE_START+120])
+        for symbol in ('BTC_USDT', 'ETH_USDT'):
+            seed = pd.read_csv(runner.ROOT / 'seed' / (symbol+'-5m.csv'))
+            runner.validate(seed, stamps[:-3])
 
-    def test_pending_or_successful_run_is_not_duplicated(self, gh, published, clock):
-        for status, conclusion in [("queued", ""), ("in_progress", ""), ("completed", "success")]:
-            gh.reset_mock()
-            gh.return_value = json.dumps([dict(createdAt="1970-01-01T01:00:30Z",
-                                                    status=status, conclusion=conclusion)])
-            live.ensure_update()
-            self.assertEqual(gh.call_count, 1)
-            self.assertEqual(gh.call_args.args[:2], ("run", "list"))
+    def test_same_minute_and_out_of_order_never_republished(self):
+        pub = live.Publisher()
+        pub.head, pub.end = "existing", 3600
+        with patch.object(live, "git") as git:
+            for end in [3600, 3540]:
+                pub.publish({"end":end}, "{}")
+            git.assert_not_called()
 
-    def test_missing_failed_or_early_run_is_retried(self, gh, published, clock):
-        for runs in [[], [dict(createdAt="1970-01-01T01:00:30Z", status="completed", conclusion="failure")],
-                     [dict(createdAt="1970-01-01T01:00:01Z", status="completed", conclusion="success")]]:
-            gh.reset_mock()
-            gh.return_value = json.dumps(runs)
-            live.ensure_update()
-            self.assertEqual(gh.call_count, 2)
-            gh.assert_called_with("workflow", "run", live.WORKFLOW, "--ref", "main")
+    def test_push_error_resyncs_on_retry(self):
+        pub = live.Publisher()
+        pub.head, pub.end = "existing", 3600
+        with patch.object(live, "git", side_effect=["blob","tree","commit",RuntimeError()]):
+            with self.assertRaises(RuntimeError):
+                pub.publish({"end":3660}, "{}")
+        self.assertIsNone(pub.head)
+        self.assertEqual(pub.end, 3600)
+
+    def test_real_git_restart_and_index_isolation(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(live, 'ROOT', Path(folder)):
+            origin = Path(folder) / 'origin.git'
+            subprocess.run(['git','init','--bare','-q',origin],check=True)
+            live.git('init','-q')
+            live.git('config','user.email','test@example.org')
+            live.git('config','user.name','Test')
+            live.git('remote','add','origin',str(origin))
+            (Path(folder)/'unrelated').write_text('private')
+            live.git('add','unrelated')
+            for end in [3600, 3600, 3660]:
+                snap = {"end": end}
+                live.Publisher().publish(snap, json.dumps(snap))
+            ref = 'refs/remotes/origin/live'
+            self.assertEqual(live.git('rev-list','--count',ref),'2')
+            self.assertEqual(live.git('ls-tree','--name-only',ref),'simulation.json')
+            self.assertEqual(live.git('ls-files'),'unrelated')
+            self.assertEqual(json.loads(live.git('show',ref+':simulation.json'))['end'],3660)
+
+    def test_incomplete_result_cannot_be_pushed(self):
+        with patch.object(live.time,'time',return_value=3676), \
+                patch.object(build_site, 'load_reports', return_value={}), \
+                patch.object(build_site, 'simulate', return_value={'items':{},'end':3660}) as sim, \
+                patch.object(live.Publisher, 'publish') as push:
+            with self.assertRaises(ValueError):
+                live.tick(live.Publisher())
+            sim.assert_called_once_with({},3660)
+            push.assert_not_called()
 
 
 if __name__ == '__main__':

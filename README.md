@@ -16,28 +16,35 @@
 
 ### 模拟账户与仓位
 
-桌面端显示仓位表，手机端显示持仓卡片。「当前仓位」和「历史仓位」分别展示持仓和平仓明细。「订单记录」按时间倒序列出每次开仓、平仓的成交方向、数量、均价、成交额与原因，含当前持仓的开仓单。仓位默认采用同一根 5 分钟线的 Gate 标记价格，可切换为成交收盘价。缺少标记价格时自动使用收盘价并提示。账户权益和收益曲线始终按成交收盘价计算。
+桌面端显示仓位表，手机端显示持仓卡片。「当前仓位」和「历史仓位」分别展示持仓和平仓明细。「订单记录」按时间倒序列出每次开仓、平仓的成交方向、数量、均价、成交额与原因，含当前持仓的开仓单。仓位默认采用同一根 1 分钟线的 Gate 标记价格，可切换为成交收盘价。缺少标记价格时自动使用收盘价并提示。账户权益和收益曲线始终按成交收盘价计算。
 
 仓位价值和未实现盈亏参考 [Gate 仓位价值说明](https://www.gate.com/zh/help/futures/futures/22147/position-value-calculation) 与 [Gate 合约盈亏和收益率说明](https://www.gate.com/zh/help/futures/perpetual/22155/Instructions-of-PNL-Calculation)。杠杆标签显示策略上限，预估保证金使用开仓价值、杠杆上限和模拟手续费计算。预估强平价基于本模拟器的单仓全额权益规则及 0.5% 维持保证金率，仅供理解模拟结果。
 
 ## 本地预览
 
-直接打开 [docs/index.html](docs/index.html)，或运行 `python -m http.server 8000 --directory docs`，访问 [本地页面](http://localhost:8000/)。网站使用相对路径和哈希路由，无需前端构建或外部 CDN。
+直接打开 [docs/index.html](docs/index.html)，或运行 `python -m http.server 8000 --directory docs`，访问 [本地页面](http://localhost:8000/)。网站使用相对路径和哈希路由，无需前端构建。直接打开文件时使用内置快照，HTTP 页面从 GitHub 读取最新数据。
 
-## 全天模拟与发布
+## 本地常驻模拟
 
-[GitHub Actions](.github/workflows/strategyquant-pages.yml) 以 UTC 每小时的第 01、06、11 分钟起每隔 5 分钟运行一次，全天共 288 个计划时点。避开整点并留出行情落库时间。推送 main 或手动运行也能刷新。[查看执行和发布记录](https://github.com/JinbaoSite/StrategyQuant/actions/workflows/strategyquant-pages.yml)。
+在 Linux 上安装 Python 3.11、Git、flock 和 requirements.txt 中的依赖。提供本仓库或上级目录的私有 research/trial-<编号>/report.json，也可设置 SQ_MODELS 环境变量并使用已发布的策略参数。确认 origin 指向目标仓库、Git 已配置提交身份和非交互写权限。无需 Gate 密钥。
 
-每轮执行 `python build_site.py --only simulation`，读取两个合约已收盘的 5 分钟线、资金费和相同时刻的标记价格。UTC 2026-12-20 10:00 以前用归档小时线复现原账本，此后按 5 分钟检查止盈、止损、强平和浮动盈亏。开仓与反向信号仍每 8 小时以此前已收盘的小时线判断，跟踪止损仅在小时结束时更新。资金费只结算在对应时段的第一根 5 分钟线。
+```bash
+python3 -m pip install -r requirements.txt
+python3 -m unittest -v
+./run.sh start
+./run.sh status
+tail -f .live/live.log
+./run.sh stop
+```
 
-- 每次从固定起点重放至最近完整时段，漏跑会补算，重复运行不重复记账。仅缓存完整的 5 天行情块，缓存丢失可自行重建。曲线最近 7 天保留切换后的 5 分钟数据，更早记录按小时展示。
-- 缺失行情或资金费时重试，失败不会部署。标记价格单独缺失时明确标注使用成交收盘价。页面每分钟和切回前台时检查新快照，延迟超过 15 分钟会提示。部署只发布 `docs/`，不会每 5 分钟提交代码。
-- [GitHub 定时器](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) 可能排队或漏跑，公开仓库连续 60 天无活动时可能被停用。工作流使用自定义 Pages 部署，实时模拟详情采用北京时间，行情区间终点为最后一根已收盘行情的截止时间，「更新于」取成功生成快照的实际时间。历史回测与 CSV 导出使用 UTC。手动补跑可使用 `gh workflow run strategyquant-pages.yml -R JinbaoSite/StrategyQuant --ref main`。
-- 模型来自 GitHub Actions 密钥 `SQ_MODELS`。维护者可运行 `python pack_models.py /path/to/research | gh secret set SQ_MODELS -R JinbaoSite/StrategyQuant` 更新。工作流不会输出权重或发送真实订单。
-- 本地使用 Python 3.11 安装 `requirements.txt`，运行 `python -m unittest -v` 离线验证。重建历史需提供私有 `research/trial-<编号>/report.json` 和 `equity.csv.gz`，再运行 `python build_site.py --only history`。模拟仅需要两个报告或模型密钥与已生成的历史快照。
+启动脚本通过 nohup 在后台运行 live.py。文件锁防止重复启动。普通主机关闭终端后仍可运行，重启机器后需再次启动。若运行环境会清理脱离会话的进程，用 `./run.sh wait` 保持启动会话，回收会话也会结束任务。日志按北京时间每日轮转，保留 30 份。启动错误见 .live/console.log。手动运行一次并推送可用 `python3 live.py --once`。
 
-### 补发脚本
+每分钟第 15 秒采集 Gate 的 BTC_USDT 和 ETH_USDT 永续合约最新已收盘分钟线、资金费和标记价格。两个策略使用同一份行情独立记账。UTC 2026-12-20 10:00 前使用归档小时线，至 11:20 使用归档 5 分钟线，此后按分钟检查止盈、止损、强平和权益。每 8 小时使用上个完整小时的信号判断入场和反向退出，跟踪止损逐小时更新。资金费只在结算时段首根行情计入。
 
-在已通过 GitHub CLI 登录并有本仓库 Actions 写权限的 Linux 主机上，运行 `python3 live.py` 可持续检查发布进度，按 Ctrl+C 停止。脚本在每个 5 分钟时段结束 25 秒后检查线上数据和工作流记录。若这一期缺少快照，且没有对应的进行中或已成功执行的任务，就触发 main 上的发布工作流。网络中断后会在下一期再次检查。
+每轮从固定起点重放，缓存完整的 1,440 根分钟线。中断恢复后补算漏掉的全部分钟，按最新时点发布一份汇总。行情缺失或策略失败时保留上次完整结果，标记价格单独缺失时提示并改用收盘价。推送失败时下一轮重新检查远端时间，不覆盖较新的数据。最新本地结果保存在 .live/simulation.json。
 
-使用外部定时器时，每 5 分钟调用一次 `python3 live.py --once` 即可。同一目录下的文件锁防止检查脚本重叠运行。脚本只需 GitHub CLI 凭据，无需 Gate 密钥或本地模型。GitHub Actions 本身的定时触发独立运行。
+## GitHub 与页面
+
+- 每个新时点只提交 [live 分支的 simulation.json](https://github.com/JinbaoSite/StrategyQuant/blob/live/simulation.json)。该分支独立于 main，无需切换分支或修改暂存区。仅发布模拟汇总、持仓、交易和曲线。日志、缓存、模型权重不上传。
+- [Pages 工作流](.github/workflows/strategyquant-pages.yml) 仅在推送 main 或手动触发时测试并发布 docs/，不定时获取行情或计算策略。部署时内置的 docs/simulation.js 用于初次加载和离线回退。用 `python3 build_site.py --only simulation` 可单独更新内置快照。
+- 在线模拟页打开时、每分钟及切回前台时从 GitHub 读取数据。请求失败保留当前结果，行情超过 3 分钟显示延迟。更新时间是快照实际生成时间，行情截止时间是最近完整分钟的终点。模拟详情使用北京时间，历史回测与 CSV 导出使用 UTC。最近 7 天保留原始采样间隔，更早的曲线按小时展示。

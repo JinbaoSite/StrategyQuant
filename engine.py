@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 HOUR = 3600
-STEP = 300
+STEP = 60
 FEE_RATE = 0.00075
 MAINTENANCE_RATE = 0.005
 SYMBOLS = ("BTC_USDT", "ETH_USDT")

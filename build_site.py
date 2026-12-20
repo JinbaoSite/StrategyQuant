@@ -1,4 +1,4 @@
-"""Build StrategyQuant's static history and five-minute paper snapshots."""
+"""Build StrategyQuant's static history and one-minute paper snapshots."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -17,6 +17,8 @@ from engine import Account, features, HOUR, STEP, SYMBOLS, WINDOWS, FEE_RATE, MA
 
 ROOT = Path(__file__).resolve().parent
 RUN = ROOT / "research"
+if not RUN.exists() and (ROOT.parent / "research").is_dir():
+    RUN = ROOT.parent / "research"
 CUT = pd.Timestamp("2025-01-01", tz="UTC")
 END = pd.Timestamp("2026-12-14", tz="UTC")
 SITE = ROOT / "docs"
@@ -75,7 +77,7 @@ def historical(key, report):
                 fees=base["fees"], funding=base["funding"], trades=records)
 
 
-def replay(inputs, candles, report):
+def replay(inputs, candles, report, timestamps):
     """Replay from the same starting cash every time, including any missed slots."""
     bars, scores = features(inputs, report)
     account = Account()
@@ -86,13 +88,13 @@ def replay(inputs, candles, report):
         t = int(inputs[0].t.iat[i])
         event = account.step(t, bars[i], bars[i-1], scores[i-1], params, 0.0002)
         events.append(dict(event, t=t))
-    for j, current in enumerate(candles):
-        t = runner.SWITCH + j * STEP
-        i = boundary + j * STEP // HOUR
+    for t, current in zip(timestamps, candles, strict=True):
+        interval = 300 if t < runner.MINUTE_START else STEP
+        i = boundary + (t - runner.SWITCH) // HOUR
         # Entries use the preceding completed hour. Only the final sub-bar
         # may use this hour's ATR to set a trailing stop for the next hour.
-        current[:, 5] = bars[i if (t+STEP) % HOUR == 0 else i-1, :, 5]
-        event = account.step(t, current, bars[i-1], scores[i-1], params, 0.0002, interval=STEP)
+        current[:, 5] = bars[i if (t+interval) % HOUR == 0 else i-1, :, 5]
+        event = account.step(t, current, bars[i-1], scores[i-1], params, 0.0002, interval=interval)
         events.append(dict(event, t=t))
     frame = pd.DataFrame(events)
     return dict(series=[1000, *frame.equity.round(5).tolist()], trades=trades(frame),
@@ -103,7 +105,7 @@ def replay(inputs, candles, report):
 
 
 def load_reports(mode):
-    # For scheduled builds, only model coefficients need to be supplied privately.
+    # For local builds, only model coefficients need to be supplied privately.
     encoded = os.environ.get("SQ_MODELS")
     if mode == "simulation" and encoded:
         models = json.loads(gzip.decompress(base64.b64decode(encoded)))
@@ -117,8 +119,8 @@ def load_reports(mode):
 
 
 def simulate(reports, end):
-    if end <= runner.SWITCH or end % STEP:
-        raise ValueError("Expected a closed five-minute interval after cutover")
+    if end <= runner.MINUTE_START or end % STEP:
+        raise ValueError("Expected a closed one-minute interval after cutover")
     with ThreadPoolExecutor(2) as pool:
         inputs, frames = zip(*pool.map(lambda sym: runner.market(sym, end), SYMBOLS))
         marks = list(pool.map(lambda sym: runner.mark_close(sym, end), SYMBOLS))
@@ -127,15 +129,16 @@ def simulate(reports, end):
     candles = np.empty((len(frames[0]), len(SYMBOLS), 6))
     for i, frame in enumerate(frames):
         candles[:, i, :5] = frame[["o", "h", "l", "c", "rate"]].to_numpy()
-    items = {k: replay(inputs, candles, d) for k, d in reports.items()}
-    times = [*range(runner.START, runner.SWITCH, HOUR), *range(runner.SWITCH, end+1, STEP)]
+    timestamps = runner.timeline(end)
+    items = {k: replay(inputs, candles, d, timestamps) for k, d in reports.items()}
+    times = [*range(runner.START, runner.SWITCH, HOUR), *timestamps, end]
     # Bound browser work without discarding trades or any execution bars.
     keep = [i for i, t in enumerate(times) if t >= end-7*86400 or t % HOUR == 0]
     for item in items.values():
         if len(item["series"]) != len(times):
             raise ValueError("Equity and timestamp counts differ")
         item["series"] = [item["series"][i] for i in keep]
-    return dict(start=runner.START, end=end, interval=STEP, switch=runner.SWITCH,
+    return dict(start=runner.START, end=end, interval=STEP, switch=runner.MINUTE_START,
                 times=[times[i] for i in keep], quotes=quotes,
                 feeRate=FEE_RATE, maintenanceRate=MAINTENANCE_RATE, items=items)
 

@@ -9,3 +9,4 @@ research/
 
 .market-cache/
 /live.lock
+/.live/
