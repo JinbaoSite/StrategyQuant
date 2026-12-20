@@ -2,23 +2,18 @@ const $ = selector => document.querySelector(selector)
 const main = $('main')
 const dialog = $('#dialog')
 const DAY = 86400
-const types = {all:'全部策略', trend:'趋势跟踪', pullback:'回调交易', breakout:'通道突破', model:'模型预测'}
+const markets = {all:'全部市场', crypto:'加密货币', us:'美股'}
 const periods = {30:'近 30 天',90:'近 90 天',180:'近 180 天',365:'近 1 年',0:'全部'}
 const measures = {gain:'收益率', dd:'最大回撤', sharpe:'夏普比率', win:'胜率', count:'交易次数'}
 const sections = {overview:['diagram','策略概览'], history:['chart','历史回测'], paper:['pulse','实时模拟']}
-const pages = {rank:['trophy','策略排行'], paper:['pulse','模拟跟踪'], stars:['star','我的收藏']}
+const pages = {rank:['trophy','策略排行'], paper:['pulse','模拟跟踪']}
 const items = strategies.items
 let live = window.simulation
 let page, selected, section, chartData
 let days = 90
 let state
-const newState = () => ({type:'all', q:'', sort:'gain', direction:-1, limit:0, cadence:0, index:0})
+const newState = () => ({market:'all', q:'', sort:'gain', direction:-1, limit:0, cadence:0})
 const states = Object.fromEntries(Object.keys(pages).map(k=>[k,newState()]))
-const storage = {
-  read(k, fallback){try{return JSON.parse(localStorage.getItem('sq-'+k)) ?? fallback}catch{return fallback}},
-  write(k,v){try{localStorage.setItem('sq-'+k,JSON.stringify(v))}catch{notify('浏览器未允许保存设置')}}
-}
-const stars = new Set(storage.read('stars',[]))
 $('#help').innerHTML = icon('help',17)+'<span>指标说明</span>'
 
 const date = t => new Date(t*1000).toISOString().slice(0,10)
@@ -55,16 +50,16 @@ function metrics(s, paper=false){
     win:count?trades.filter(t=>t.pnl>0).length/count:null}
 }
 function filtered(){
-  const {type,q,cadence,limit,sort,direction}=state
-  return items.filter(s=>(page!=='stars'||stars.has(s.id))&&(type==='all'||s.category===type)
+  const {market,q,cadence,limit,sort,direction}=state
+  return items.filter(s=>(market==='all'||s.market===market)
       &&(!cadence||s.params.cadence===cadence)
-      &&(s.name+' '+s.id+' '+types[s.category]+' '+s.params.cadence+'h').includes(q.trim().toLowerCase()))
+      &&(s.name+' '+s.id+' '+markets[s.market]+' '+s.params.cadence+'h').includes(q.trim().toLowerCase()))
     .map(s=>metrics(s,page==='paper')).filter(m=>!limit||m.dd<=limit/100)
     .sort((a,b)=>a[sort]==null?Number(b[sort]!=null):b[sort]==null?-1:
       (a[sort]-b[sort])*direction || b.gain-a.gain)
 }
-function spark(m,large=false){
-  const w=large?200:120,h=large?60:34
+function spark(m){
+  const w=160,h=42
   const a=m.series, min=Math.min(...a), diff=Math.max(...a)-min
   const points = []
   // Preserve the extrema of each pixel bucket.
@@ -78,36 +73,18 @@ function spark(m,large=false){
   points.unshift(0)
   points.push(a.length-1)
   const d=points.map(i=>(w*i/(a.length-1)).toFixed(1)+','+(diff?h-5-(h-10)*(a[i]-min)/diff:h/2).toFixed(1)).join(' ')
-  const id='curve-'+m.s.id+(large?'-top':'')
+  const id='curve-'+m.s.id
   return `<svg aria-hidden="true" class="spark ${signClass(m.gain)}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
     <defs><linearGradient id="${id}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".27"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
     <polygon points="0,${h} ${d} ${w},${h}" fill="url(#${id})"/>
-    <polyline points="${d}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="${large?1.9:1.55}" vector-effect="non-scaling-stroke"/></svg>`
+    <polyline points="${d}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" vector-effect="non-scaling-stroke"/></svg>`
 }
 function avatar(s){
-  const specials={'robust-targets':['bolt','orange'], 'drawdown-min':['shield','cyan'],
-    'drawdown-caps':['breakout','pink'],'drawdown-refined':['target','purple'],
-    'drawdown20':['shield','blue'],'forecast-risk':['pulse','orange'],'target-5000-dd40':['model','blue']}
-  const [glyph,color] = specials[s.id] || [s.category, {model:'purple',trend:'blue',pullback:'purple',breakout:'cyan'}[s.category]]
+  const [glyph,color] = s.id==='drawdown-caps'?['shield','blue']:['bolt','orange']
   return `<span class="avatar ${color}">${icon(glyph,22)}</span>`
-}
-function favorite(s,wide=false){
-  const active=stars.has(s.id), label=active?'取消收藏':'收藏'
-  return `<button data-action="favorite" data-id="${s.id}" title="${label}" aria-label="${label}${s.name}" aria-pressed="${active}" class="star ${wide?'control':'square'}">${icon('star')}${wide?(active?'已收藏':'收藏'):''}</button>`
 }
 function target(s){
   return '#/'+page+'/'+s.id+'/'+(page==='paper'?'paper':'overview')
-}
-function podium(list){
-  return list.slice(0,3).map((m,i)=>{
-    const s=m.s, key=state.sort
-    return `<a class="podium place${i+1}" href="${target(s)}">
-      <div class="rays"></div>${medal(i+1)}
-      <div class="identity">${avatar(s)}<div><strong>${s.name}</strong><small>${types[s.category]}<b>·</b>${s.params.cadence}H</small></div></div>
-      <div class="highlight"><span>${measures[key]}</span><strong class="${cls(key,m[key])}">${val(key,m[key])}</strong></div>
-      ${spark(m,true)}
-    </a>`
-  }).join('')
 }
 function periodControl(){
   return `<div class="periods" aria-label="回测区间">${[30,90,180,365,0].map(d=>`<button data-action="period" data-days="${d}" aria-pressed="${d===days}">${periods[d]}</button>`).join('')}</div>`
@@ -119,14 +96,13 @@ function liveTime(){
 function leaderboard(){
   const paper=page==='paper'
   main.innerHTML=`<div class="titlebar">
-    <div class="title"><h1>${{rank:'策略排行榜',stars:'我的收藏',paper:'模拟跟踪'}[page]}</h1>
+    <div class="title"><h1>${paper?'模拟跟踪':'策略排行榜'}</h1>
     ${paper?liveTime():'<span class="time">'+icon('clock',15)+'回测截至 '+date(strategies.end-DAY)+'</span>'}</div>
     ${paper?'<span class="time">起始资金 1,000 USDT · 每小时模拟</span>':periodControl()}
     </div>
-    <div class="podiums"></div>
     <section class="panel ranking">
       <div class="toolbar">
-        <div class="types">${Object.entries(types).map(([k,label])=>`<button data-action="type" data-kind="${k}">${label}${k==='all'?'<small></small>':''}</button>`).join('')}</div>
+        <div class="markets" aria-label="市场筛选">${Object.entries(markets).map(([k,label])=>`<button data-action="market" data-market="${k}">${label}${k==='all'?'<small>'+items.length+'</small>':''}</button>`).join('')}</div>
         <div class="tools"><label class="search">${icon('search')}<input type="search" placeholder="搜索策略" aria-label="搜索策略"><kbd>/</kbd></label>
         <button class="control" data-action="filter">${icon('filter',16)}筛选</button>
         <button class="control export" data-action="export" title="导出 CSV" aria-label="导出 CSV">${icon('download')}</button></div>
@@ -138,15 +114,14 @@ function leaderboard(){
 }
 function updateList(){
   const list=filtered(), paper=page==='paper'
-  const size=10, pages=Math.ceil(list.length/size)
-  state.index=Math.max(0,Math.min(pages-1,state.index))
-  document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===state.type))
-  $('.types small').textContent=page==='stars'?stars.size:items.length
+  document.querySelectorAll('[data-market]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.market===state.market))
   $('[data-action=filter]').classList.toggle('applied',!!(state.limit||state.cadence))
-  $('.podiums').innerHTML=page==='rank'?podium(list):''
-  const unstarred=page==='stars'&&!stars.size
+  $('[data-action=export]').disabled=!list.length
   if(!list.length){
-    $('#results').innerHTML=`<div class="empty">${icon(unstarred?'star':'search',30)}<h3>${unstarred?'还没有收藏策略':'没有匹配的策略'}</h3>${unstarred?'<a class="control" href="#/rank">查看排行榜</a>':'<button class="control" data-action="reset">清空筛选</button>'}</div>`
+    const emptyMarket=state.market!=='all'&&!items.some(s=>s.market===state.market)
+    const message=emptyMarket?'暂无'+markets[state.market]+'策略':'没有匹配的策略'
+    $('#results').innerHTML=`<div class="empty" role="status">${icon(emptyMarket?'chart':'search',30)}<h3>${message}</h3>
+      <button class="control" data-action="reset">${emptyMarket?'查看全部市场':'清空筛选'}</button></div>`
     return
   }
   const columns=Object.keys(measures).filter(k=>!paper||k!=='sharpe')
@@ -154,29 +129,25 @@ function updateList(){
     const dir=state.sort===k?(state.direction===1?'up':'down'):'sort'
     return `<th class="metric-${k}" aria-sort="${dir==='up'?'ascending':dir==='down'?'descending':'none'}"><button data-action="sort" data-key="${k}">${measures[k]}${icon(dir,14)}</button></th>`
   }).join('')
-  const rows=list.slice(size*state.index,size*(state.index+1)).map((m,i)=>{
-    const s=m.s, n=i+1+state.index*size
+  const rows=list.map((m,i)=>{
+    const s=m.s
     const p=live.items[s.id]
-    return `<tr data-href="${target(s)}"><td>${n<=3?`<span class="rank place${n}">${n}</span>`:n}</td>
-      <td><a class="identity" href="${target(s)}">${avatar(s)}<div><strong>${s.name}</strong><small>BTC / ETH<b>·</b>${s.params.cadence}H</small></div></a></td>
-      <td class="category"><span class="tag ${s.category}">${types[s.category]}</span></td>
+    return `<tr data-href="${target(s)}"><td>${i+1}</td>
+      <td><a class="identity" href="${target(s)}">${avatar(s)}<div><strong>${s.name}</strong><small><span class="mobile-market">${markets[s.market]} · </span>BTC / ETH<b>·</b>${s.params.cadence}H</small></div></a></td>
+      <td class="market"><span class="tag ${s.market}">${markets[s.market]}</span></td>
       ${paper?`<td class="position">${p.qty?p.position+(p.qty>0?' 多':' 空'):'空仓'}</td>`:''}
       ${columns.map(k=>`<td class="metric-${k} ${cls(k,m[k])}">${val(k,m[k])}</td>`).join('')}
-      <td class="curve">${spark(m)}</td><td>${favorite(s)}</td></tr>`
+      <td class="curve">${spark(m)}</td></tr>`
   }).join('')
-  const pager = pages<2?'':`<div class="pager"><button aria-label="上一页" data-action="page" data-i="${state.index-1}" ${!state.index?'disabled':''}>${icon('prev',16)}</button>
-    ${Array.from({length:pages},(_,i)=>`<button data-action="page" data-i="${i}" aria-pressed="${state.index===i}">${i+1}</button>`).join('')}
-    <button aria-label="下一页" data-action="page" data-i="${state.index+1}" ${state.index===pages-1?'disabled':''}>${icon('next',16)}</button></div>`
-  $('#results').innerHTML=`<div class="tablewrap"><table class="board"><thead><tr><th>排名</th><th>策略名称</th><th class="category">策略类型</th>${paper?'<th class="position">持仓</th>':''}${heads}<th class="curve">收益走势</th><th>收藏</th></tr></thead>
-    <tbody>${rows}</tbody></table></div>
-    <div class="bottom"><span>共 ${list.length} 个策略</span>${pager}</div>`
+  $('#results').innerHTML=`<div class="tablewrap"><table class="board"><thead><tr><th>排名</th><th>策略名称</th><th class="market">市场</th>${paper?'<th class="position">持仓</th>':''}${heads}<th class="curve">收益走势</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`
 }
 
 function detail(){
   const s=selected
   main.innerHTML=`<a class="breadcrumb" href="#/${page}">${icon('back',16)} 返回${page==='rank'?'策略排行榜':pages[page][1]}</a>
     <div class="detailtitle"><div class="identity">${avatar(s)}<div><h1>${s.name}</h1>
-    <small>${types[s.category]}<b>·</b>BTC / ETH 永续<b>·</b>${s.params.cadence}H<b>·</b>${s.id}</small></div></div>${favorite(s,true)}</div>
+    <small>${markets[s.market]}<b>·</b>BTC / ETH 永续<b>·</b>${s.params.cadence}H<b>·</b>${s.id}</small></div></div></div>
     <div class="tabs">${Object.entries(sections).map(([k,[glyph,label]])=>`<a href="#/${page}/${s.id}/${k}" ${section===k?'aria-current="page"':''}>${icon(glyph)}${label}</a>`).join('')}</div>
     ${section==='overview'?overview(s):performance(s,section==='paper')}`
   if(chartData) drawChart()
@@ -349,7 +320,6 @@ function filter(){
     const form=new FormData(e.target)
     state.cadence=+form.get('cadence')
     state.limit=+form.get('limit')
-    state.index=0
     dialog.close()
     updateList()
   }
@@ -375,8 +345,8 @@ function exportList(){
   const list=filtered()
   if(!list.length)return notify('没有可导出的策略')
   const keys=Object.keys(measures).filter(k=>page!=='paper'||k!=='sharpe')
-  download([['排名','策略名称','策略编号','策略类型','周期(h)','开始 UTC','结束 UTC',...keys.map(k=>measures[k])],
-    ...list.map((m,i)=>[i+1,m.s.name,m.s.id,types[m.s.category],m.s.params.cadence,stamp(m.start),stamp(m.end),
+  download([['排名','策略名称','策略编号','市场','周期(h)','开始 UTC','结束 UTC',...keys.map(k=>measures[k])],
+    ...list.map((m,i)=>[i+1,m.s.name,m.s.id,markets[m.s.market],m.s.params.cadence,stamp(m.start),stamp(m.end),
       ...keys.map(k=>val(k,m[k]).replaceAll(',','').replace(/^\+/,''))])],pages[page][1]+'-'+date(list[0].end))
 }
 let pending=false
@@ -405,7 +375,8 @@ function render(){
   const [,tab,id,part]=location.hash.split('/')
   page=Object.hasOwn(pages,tab)?tab:'rank'
   state=states[page]
-  selected=items.find(s=>s.id===id)
+  selected=page===tab?items.find(s=>s.id===id):null
+  if((tab && page!==tab)||(id && !selected))history.replaceState(null,'','#/'+page)
   section=selected?(Object.hasOwn(sections,part)?part:'overview'):null
   chartData=null
   document.title=(selected?selected.name:page==='rank'?'策略排行榜':pages[page][1])+' · StrategyQuant'
@@ -423,7 +394,7 @@ document.addEventListener('click',e=>{
     }
     return
   }
-  const {action,id,key,kind,i}=button.dataset
+  const {action,key,market}=button.dataset
   switch(action){
     case 'position-help':return positionHelp()
     case 'closed':
@@ -440,28 +411,15 @@ document.addEventListener('click',e=>{
     case 'trades':return download([['开仓 UTC','平仓 UTC','资产','带方向数量','开仓价','平仓价','原因','净盈亏 USDT'],
       ...chartData.trades.map(t=>[stamp(t.start),stamp(t.end),t.asset,t.qty,t.entry,t.price,t.reason,t.pnl])],selected.id+'-'+section)
     case 'reset':Object.assign(state,newState());return leaderboard()
-    case 'favorite':
-      if(stars.has(id))stars.delete(id)
-      else stars.add(id)
-      storage.write('stars',[...stars])
-      if(page==='stars'&&!selected)return updateList()
-      button.outerHTML=favorite(items.find(s=>s.id===id),!!selected)
-      return
     case 'period':
       days=Number(button.dataset.days)
-      state.index=0
       return render()
-    case 'type':state.type=kind;break
+    case 'market':state.market=market;break
     case 'sort':
       state.direction=state.sort===key?-state.direction:key==='dd'?1:-1
       state.sort=key
       break
-    case 'page':
-      state.index=+i
-      updateList()
-      return $('.ranking').scrollIntoView({block:'start'})
   }
-  state.index=0
   updateList()
 })
 document.addEventListener('change',e=>{
@@ -472,7 +430,7 @@ document.addEventListener('change',e=>{
   }
 })
 document.addEventListener('input',e=>{
-  if(e.target.type==='search'){state.q=e.target.value; state.index=0;updateList()}
+  if(e.target.type==='search'){state.q=e.target.value;updateList()}
 })
 document.addEventListener('keydown',e=>{
   if(e.key==='/'&&!selected&&!dialog.open&&!e.ctrlKey&&!e.metaKey&&e.target.tagName!=='INPUT'){

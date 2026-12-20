@@ -21,14 +21,8 @@ CUT = pd.Timestamp("2025-01-01", tz="UTC")
 END = pd.Timestamp("2026-12-14", tz="UTC")
 SITE = ROOT / "docs"
 NAMES = {
-    "1": "宽幅通道突破", "2": "慢速区间突破", "7": "五日方向轮动", "9": "双币通道择时",
-    "12": "月度趋势跟踪", "129": "双日回归预测", "267": "长周期回归", "297": "回调信号增强",
-    "675": "长线动量跟踪", "1298": "日内趋势择时", "2977": "双周期回调", "5564": "短线通道突破",
-    "11429": "动量趋势跟踪", "cross-period": "跨周期动量", "drawdown-caps": "动态仓位控制",
-    "drawdown-min": "回撤自适应", "drawdown-refined": "分向风险控制", "drawdown20": "低杠杆组合",
-    "forecast-accuracy": "方向分类预测", "forecast-risk": "多模型择时", "holding-3-accuracy": "日间动量预测",
-    "holding-3": "四日趋势跟踪", "refined-1": "双币动量增强", "robust-targets": "非对称止盈",
-    "target-5000-dd40": "组合趋势跟踪"
+    "drawdown-caps": "动态仓位控制",
+    "robust-targets": "非对称止盈",
 }
 
 
@@ -75,8 +69,7 @@ def historical(key, report):
         drawdowns[days] = round(float(np.max(1 - line / np.maximum.accumulate(line))), 8)
     p = report["parameters"]
     config = report["model"].get("config")
-    style = "model" if p["blend"] == 1 or config else p["style"]
-    return dict(id=key, name=NAMES[key], category=style, params=p, window=WINDOWS[p["window"]],
+    return dict(id=key, name=NAMES[key], market="crypto", params=p, window=WINDOWS[p["window"]],
                 model=("组合模型" if config["anchored"] else "方向分类") if config else "岭回归",
                 series=series.round(5).tolist(), drawdowns=drawdowns, intraday=base["drawdown"],
                 fees=base["fees"], funding=base["funding"], trades=records)

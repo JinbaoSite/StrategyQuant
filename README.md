@@ -2,7 +2,7 @@
 
 [打开策略排行榜](https://jinbaosite.github.io/StrategyQuant/) · [查看发布记录](https://github.com/JinbaoSite/StrategyQuant/actions/workflows/strategyquant-pages.yml)
 
-网站统一使用浅色主题。对比 25 个 BTC 和 ETH 永续合约策略。首页默认按最近 90 个回测日的收益率排序，支持切换区间、按回撤和夏普比率等指标排序、筛选、收藏及 CSV 导出。
+排行榜仅展示「动态仓位控制」和「非对称止盈」。两个策略都属于加密货币市场，交易 BTC 和 ETH 永续合约。市场筛选支持加密货币和美股，美股暂未收录策略。首页默认按最近 90 个回测日的收益率排序，支持切换区间、按回撤和夏普比率等指标排序、筛选及 CSV 导出。
 
 ![策略排行榜](StrategyQuant-preview.png)
 
