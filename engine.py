@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 HOUR = 3600
+STEP = 300
 FEE_RATE = 0.00075
 MAINTENANCE_RATE = 0.005
 SYMBOLS = ("BTC_USDT", "ETH_USDT")
@@ -132,9 +133,11 @@ class Account:
         self.fees += cost
         self.cash -= cost
 
-    def step(self, stamp, bars, previous, scores, params, slip, final=False):
+    def step(self, stamp, bars, previous, scores, params, slip, final=False, *, interval=HOUR):
         hour = int(stamp) // HOUR
-        scheduled = hour % params["cadence"] == 0
+        hour_open = stamp % HOUR == 0
+        hour_close = (stamp + interval) % HOUR == 0
+        scheduled = hour_open and hour % params["cadence"] == 0
         active = bool(self.quantity)
         symbol = self.asset if active else int(np.argmax(abs(scores)))
         opening, high, low, close, rate, atr = bars[symbol]
@@ -201,12 +204,12 @@ class Account:
                 reason, exit_at = "target", self.target
             elif final:
                 reason, exit_at = "end", close
-            elif params["trail"]:
+            elif hour_close and params["trail"]:
                 trailing = close - side * params["trail"] * atr
                 self.stop = (max if side > 0 else min)(self.stop, trailing)
-            if not reason and params.get("protect_at", 0) > 0 and side * (close - self.entry) >= params["protect_at"] * self.initial_distance:
+            if hour_close and not reason and params.get("protect_at", 0) > 0 and side * (close - self.entry) >= params["protect_at"] * self.initial_distance:
                 self.stop = (max if side > 0 else min)(self.stop, self.entry)
-            if not reason and params.get("lock_after", 0) > 0 and side * (close - self.entry) >= params["lock_after"] * self.initial_distance:
+            if hour_close and not reason and params.get("lock_after", 0) > 0 and side * (close - self.entry) >= params["lock_after"] * self.initial_distance:
                 protected_price = self.entry + params["lock_fraction"] * (close - self.entry)
                 self.stop = (max if side > 0 else min)(self.stop, protected_price)
         if exit_at:

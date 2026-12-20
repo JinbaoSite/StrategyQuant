@@ -37,15 +37,16 @@ function metrics(s, paper=false){
   const source = paper?live.items[s.id]:s
   const series = paper||!days?source.series:s.series.slice(-days*4-1)
   const end = paper?live.end:strategies.end
-  const step = paper?3600:21600
-  const start = end-(series.length-1)*step
+  const step = paper?(live.interval||3600):21600
+  const start = paper?live.start:end-(series.length-1)*step
+  const times = paper && live.times ? live.times : series.map((_,i)=>start+i*step)
   const trades = source.trades.filter(t=>t.end>=start)
-  const daily = series.filter((_,i)=>i%(DAY/step)===0)
+  const daily = series.filter((_,i)=>times[i]%DAY===0)
   const returns = daily.slice(1).map((v,i)=>v/daily[i]-1)
   const mean = returns.reduce((a,b)=>a+b,0)/returns.length
   const std = Math.sqrt(returns.reduce((a,v)=>a+(v-mean)**2,0)/(returns.length-1))
   const count = trades.length
-  return {s,series,start,end,step,trades,count, gain:series.at(-1)/series[0]-1,
+  return {s,series,start,end,times,trades,count, gain:series.at(-1)/series[0]-1,
     dd:paper?source.drawdown:s.drawdowns[days], sharpe:std?mean/std*Math.sqrt(365):null,
     win:count?trades.filter(t=>t.pnl>0).length/count:null}
 }
@@ -72,7 +73,7 @@ function spark(m){
   }
   points.unshift(0)
   points.push(a.length-1)
-  const d=points.map(i=>(w*i/(a.length-1)).toFixed(1)+','+(diff?h-5-(h-10)*(a[i]-min)/diff:h/2).toFixed(1)).join(' ')
+  const d=points.map(i=>(w*(m.times[i]-m.start)/(m.end-m.start)).toFixed(1)+','+(diff?h-5-(h-10)*(a[i]-min)/diff:h/2).toFixed(1)).join(' ')
   const id='curve-'+m.s.id
   return `<svg aria-hidden="true" class="spark ${signClass(m.gain)}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
     <defs><linearGradient id="${id}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".27"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
@@ -90,15 +91,15 @@ function periodControl(){
   return `<div class="periods" aria-label="回测区间">${[30,90,180,365,0].map(d=>`<button data-action="period" data-days="${d}" aria-pressed="${d===days}">${periods[d]}</button>`).join('')}</div>`
 }
 function liveTime(){
-  const stale = Date.now()/1000-live.end>7200
-  return `<span class="time"><i class="dot ${stale?'stale':''}"></i>${stale?'模拟快照':'模拟更新'}于 ${stamp(live.end)} UTC</span><button class="square" data-action="refresh" aria-label="检查更新" title="检查更新">${icon('refresh',16)}</button>`
+  const stale = Date.now()/1000-live.end>900
+  return `<span class="time"><i class="dot ${stale?'stale':''}"></i>${stale?'更新延迟，快照截至':'模拟更新于'} ${stamp(live.end)} UTC</span><button class="square" data-action="refresh" aria-label="检查更新" title="检查更新">${icon('refresh',16)}</button>`
 }
 function leaderboard(){
   const paper=page==='paper'
   main.innerHTML=`<div class="titlebar">
     <div class="title"><h1>${paper?'模拟跟踪':'策略排行榜'}</h1>
     ${paper?liveTime():'<span class="time">'+icon('clock',15)+'回测截至 '+date(strategies.end-DAY)+'</span>'}</div>
-    ${paper?'<span class="time">起始资金 1,000 USDT · 每小时模拟</span>':periodControl()}
+    ${paper?'<span class="time">起始资金 1,000 USDT · 每 5 分钟模拟</span>':periodControl()}
     </div>
     <section class="panel ranking">
       <div class="toolbar">
@@ -207,7 +208,7 @@ function openPosition(s,p,quote){
   return `<dl class="position-grid">${fields.map(([k,label,value])=>
     `<div class="pos-${k}"><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
     <div class="pos-foot"><span>${icon('clock',14)}开仓于 ${stamp(p.opened)} UTC</span>
-    <span>${quote.mark==null?'标记价格暂缺，按小时收盘价估值':'按小时'+(v.useMark?'标记价格':'收盘价')+'估值'} · 金额单位 USDT</span></div>`
+    <span>${quote.mark==null?'标记价格暂缺，按 5 分钟收盘价估值':'按 5 分钟'+(v.useMark?'标记价格':'收盘价')+'估值'} · 金额单位 USDT</span></div>`
 }
 
 function accountPanel(s,m){
@@ -231,7 +232,7 @@ function accountPanel(s,m){
 function positionHelp(){
   modal('仓位说明',`<dl>
     <dt>模拟全仓与杠杆</dt><dd>一个账户只持有一个合约，全部余额参与风险计算。合约旁显示策略的杠杆上限，实际仓位由风险预算决定。</dd>
-    <dt>标记价格与收盘价</dt><dd>两种价格均取 Gate 最近一根已收盘小时线。切换价格会重算仓位价值、未实现盈亏和仓位收益率。账户权益与收益曲线始终按成交收盘价计算。</dd>
+    <dt>标记价格与收盘价</dt><dd>两种价格均取 Gate 最近一根已收盘的 5 分钟线。切换价格会重算仓位价值、未实现盈亏和仓位收益率。账户权益与收益曲线始终按成交收盘价计算。</dd>
     <dt>未实现盈亏与收益率</dt><dd>未实现盈亏等于带方向的持仓量乘以估值价格与开仓均价之差。仓位收益率等于未实现盈亏除以预估保证金。手续费和资金费已计入账户余额。</dd>
     <dt>预估保证金与强平价</dt><dd>预估保证金按开仓价值除以策略杠杆上限，再加按开仓价值估算的平仓手续费。预估强平价为模拟权益降至仓位价值 ${percent(live.maintenanceRate)} 时对应的价格，无正数解时显示“—”。两项均为模拟估算，不代表交易所实际清算结果。</dd>
   </dl>`)
@@ -259,25 +260,34 @@ function performance(s,paper){
     ${paper?accountPanel(s,m):''}
     <section class="panel block performance">${tiles(summary)}
     <h3>累计收益率</h3><div class="plot"><svg role="img" aria-label="区间累计收益率折线图"></svg><div class="tip"></div></div>
-    <small>${paper?'按 Gate 已收盘的小时行情独立模拟，包含浮动盈亏。页面每分钟检查已发布的快照，最大回撤含盘中估算。':
+    <small>${paper?'每 5 分钟按已收盘行情模拟，计入浮动盈亏和盘中回撤。信号仍按小时线计算。页面每分钟检查更新。':
     '区间收益按期初权益计算，回撤按小时收盘权益计算。全期盘中最大回撤为 '+percent(s.intraday)+'。'}</small>
     </section>
     ${paper?'':`<section class="panel ledger"><div class="subheader"><h2>平仓记录 <small>${m.count} 笔</small></h2>
       ${exportTrades(m)}</div>${tradeTable(m)}</section>`}
-    <p class="note">交易时间取成交所在小时的起始时刻。单边手续费 0.075%，单边滑点 0.02%，计入历史资金费。胜率按区间内平仓的完整交易计算。</p>`
+    <p class="note">交易时间取成交所在${paper?'模拟周期':'小时'}的起始时刻。单边手续费 0.075%，单边滑点 0.02%，计入历史资金费。胜率按区间内平仓的完整交易计算。</p>`
 }
 function drawChart(){
   const plot=$('.plot')
   if(!plot)return
   const svg=plot.querySelector('svg'),tip=plot.querySelector('.tip')
-  const {series,start,step,gain}=chartData
+  const {series,times,start,end,gain}=chartData
   const a=series.map(v=>v/series[0]-1)
   const w=plot.clientWidth,h=plot.clientHeight,l=w<520?52:68,r=w-19,b=h-32
   const lo=Math.min(0,...a),hi=Math.max(0,...a)
   const pad=(hi-lo||.1)*.08,min=lo-pad,max=hi+pad
-  const x=i=>l+(r-l)*i/(a.length-1),y=v=>b-(v-min)/(max-min)*(b-10)
+  const x=i=>l+(r-l)*(times[i]-start)/(end-start),y=v=>b-(v-min)/(max-min)*(b-10)
   const points=a.map((v,i)=>x(i).toFixed(1)+','+y(v).toFixed(1)).join(' ')
   const ticks=w<285?2:w<520?3:w<780?5:7
+  const nearest=t=>{
+    let left=0,right=times.length-1
+    while(left<right){
+      const mid=Math.floor((left+right)/2)
+      if(times[mid]<t)left=mid+1
+      else right=mid
+    }
+    return left && t-times[left-1]<times[left]-t ? left-1 : left
+  }
   plot.style.color=gain<0?'var(--red)':'var(--green)'
   svg.innerHTML=`<defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".26"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
     ${Array.from({length:5},(_,i)=>{
@@ -285,20 +295,20 @@ function drawChart(){
       return `<path d="M${l} ${y(v)}H${r}" stroke="var(--border)" stroke-dasharray="4 4"/><text x="${l-10}" y="${y(v)+4}" text-anchor="end">${num(v*100,hi-lo<.1?2:1)}%</text>`
     }).join('')}
     ${Array.from({length:ticks},(_,i)=>{
-      const idx=Math.round(i*(a.length-1)/(ticks-1))
-      return `<text x="${x(idx)}" y="${h-6}" text-anchor="${i===0?'start':i===ticks-1?'end':'middle'}">${date(start+idx*step).slice(step===3600?5:0)}</text>`
+      const idx=nearest(start+i*(end-start)/(ticks-1))
+      return `<text x="${x(idx)}" y="${h-6}" text-anchor="${i===0?'start':i===ticks-1?'end':'middle'}">${date(times[idx]).slice(section==='paper'?5:0)}</text>`
     }).join('')}
     <polygon fill="url(#area)" points="${l},${b} ${points} ${r},${b}"/>
     <polyline points="${points}" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"/>
     <g visibility="hidden"><path stroke="var(--muted)" stroke-dasharray="3 3" d="M0 10V${b}"/><circle r="4.5" fill="currentColor" stroke="var(--text)" stroke-width="1.5"/></g>`
   plot.onpointermove=e=>{
     const px=e.clientX-plot.getBoundingClientRect().left
-    const i=Math.round(Math.min(1,Math.max(0,(px-l)/(r-l)))*(a.length-1))
+    const i=nearest(start+(px-l)/(r-l)*(end-start))
     const g=svg.querySelector('g')
     g.setAttribute('visibility','visible')
     g.setAttribute('transform','translate('+x(i)+' 0)')
     g.querySelector('circle').setAttribute('cy',y(a[i]))
-    tip.innerHTML=stamp(start+i*step)+' UTC<br>收益率 '+val('gain',a[i])+'<br>权益 '+num(series[i])+' USDT'
+    tip.innerHTML=stamp(times[i])+' UTC<br>收益率 '+val('gain',a[i])+'<br>权益 '+num(series[i])+' USDT'
     tip.style.display='block'
     tip.style.left=Math.max(0,x(i)+(x(i)>w-tip.offsetWidth-20?-tip.offsetWidth-10:10))+'px'
   }
@@ -327,10 +337,10 @@ function filter(){
 function help(){
   modal('指标说明',`<dl>
     <dt>数据范围</dt><dd>Gate BTC、ETH USDT 永续合约。历史回测覆盖 2025-01-01 至 ${date(strategies.end-DAY)}，近 N 天从回测末日向前计算。所有时间均为 UTC。</dd>
-    <dt>收益率与回撤</dt><dd>收益率为区间权益变化除以期初权益，含浮动盈亏。最大回撤取此前峰值到后续低点的最大跌幅。回测榜按小时收盘权益计算，模拟榜含小时内高低价估算。回测曲线每 6 小时采样一次，模拟曲线逐小时采样。</dd>
+    <dt>收益率与回撤</dt><dd>收益率为区间权益变化除以期初权益，含浮动盈亏。最大回撤取此前峰值到后续低点的最大跌幅。回测榜按小时收盘权益计算，模拟榜含小时内高低价估算。回测曲线每 6 小时采样一次，模拟曲线在切换后保留最近 7 天的 5 分钟数据，更早的记录按小时展示。</dd>
     <dt>夏普比率</dt><dd>日收益率均值除以样本标准差，再乘以 √365，无风险利率按 0 计算。无波动时显示“—”。</dd>
     <dt>胜率与交易次数</dt><dd>区间内净盈利的平仓笔数占全部平仓笔数的比例。没有平仓时胜率显示“—”。</dd>
-    <dt>模拟跟踪</dt><dd>每个策略从 ${stamp(live.start)} UTC 以 1,000 USDT 空仓起算，按已收盘的公开小时行情回放。页面显示最近发布的快照，不涉及实际下单。</dd>
+    <dt>模拟跟踪</dt><dd>每个策略从 ${stamp(live.start)} UTC 以 1,000 USDT 空仓起算，自 ${stamp(live.switch||live.start)} UTC 起按 5 分钟收盘行情回放。每个决策时点仅在对应小时的第一根 5 分钟线上判断入场，逐小时更新跟踪止损。页面显示最近发布的快照，不涉及实际下单。</dd>
     <dt>研究说明</dt><dd>策略中文名用于展示，原始试验编号保留在详情页。回测区间曾多次用于参数筛选，历史表现可能高估未来收益。</dd></dl>`)
 }
 function download(rows,name){
@@ -363,14 +373,18 @@ function refresh(manual){
       if(section==='paper'||(!selected&&page==='paper'))render()
       notify('模拟数据已更新')
     }else {
-      if($('.dot') && !$('.dot.stale') && Date.now()/1000-live.end>7200)render()
+      if($('.dot') && !$('.dot.stale') && Date.now()/1000-live.end>900)render()
       if(manual)notify('已是最新发布的快照')
     }
   }
   tag.onerror=()=>{tag.remove();pending=false;if(manual)notify('更新失败，保留当前快照')}
   document.head.append(tag)
 }
-setInterval(()=>{if(!document.hidden&&(section==='paper'||(!selected&&page==='paper')))refresh(false)},60000)
+function checkSnapshot(){
+  if(!document.hidden&&(section==='paper'||(!selected&&page==='paper')))refresh(false)
+}
+setInterval(checkSnapshot,60000)
+document.addEventListener('visibilitychange',checkSnapshot)
 function render(){
   const [,tab,id,part]=location.hash.split('/')
   page=Object.hasOwn(pages,tab)?tab:'rank'
@@ -437,5 +451,6 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();$('input[type=search]').focus()
   }
 })
-window.addEventListener('hashchange',()=>{positionHistory=false;dialog.close();render();window.scrollTo(0,0)})
+window.addEventListener('hashchange',()=>{positionHistory=false;dialog.close();render();checkSnapshot();window.scrollTo(0,0)})
 render()
+checkSnapshot()

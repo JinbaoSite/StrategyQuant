@@ -6,3 +6,5 @@ research/
 *.sqlite*
 *.log
 *.tmp
+
+.market-cache/

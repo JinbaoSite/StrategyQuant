@@ -1,4 +1,4 @@
-"""Build StrategyQuant's static history and hourly paper snapshots."""
+"""Build StrategyQuant's static history and five-minute paper snapshots."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -13,7 +13,7 @@ import pandas as pd
 import requests
 
 import runner
-from engine import Account, features, HOUR, SYMBOLS, WINDOWS, FEE_RATE, MAINTENANCE_RATE
+from engine import Account, features, HOUR, STEP, SYMBOLS, WINDOWS, FEE_RATE, MAINTENANCE_RATE
 
 ROOT = Path(__file__).resolve().parent
 RUN = ROOT / "research"
@@ -75,41 +75,24 @@ def historical(key, report):
                 fees=base["fees"], funding=base["funding"], trades=records)
 
 
-def load_market(symbol, end):
-    # Use the existing, validated public-data downloader. Never open the live ledger.
-    seed = pd.read_csv(ROOT / "seed" / (symbol + ".csv.gz"))
-    parts = [seed]
-    for t in range(runner.START, end, 720*HOUR):
-        parts.append(runner.download(symbol, t, min(end, t + 720*HOUR)-HOUR))
-    return runner.validate(pd.concat(parts, ignore_index=True), np.arange(runner.START-2400*HOUR, end, HOUR))
-
-
-def mark_close(symbol, end):
-    """The same closed hour as the simulation. Missing marks must not block a replay."""
-    try:
-        response = requests.get(runner.API + "candlesticks", params={
-            "contract": "mark_" + symbol, "from": end - HOUR, "to": end - 1,
-            "interval": "1h",
-        }, timeout=(5, 10))
-        response.raise_for_status()
-        for row in response.json():
-            if int(row["t"]) == end - HOUR:
-                value = float(row["c"])
-                if np.isfinite(value) and value > 0:
-                    return value
-    except (requests.RequestException, ValueError, KeyError, TypeError):
-        pass
-    print(f"{symbol}: mark unavailable, using the hourly trade close")
-    return None
-
-
-def replay(inputs, report):
+def replay(inputs, candles, report):
+    """Replay from the same starting cash every time, including any missed slots."""
     bars, scores = features(inputs, report)
     account = Account()
     events = []
-    for i in range(2400, len(bars)):
+    params = report["parameters"]
+    boundary = 2400 + (runner.SWITCH - runner.START) // HOUR
+    for i in range(2400, boundary):
         t = int(inputs[0].t.iat[i])
-        event = account.step(t, bars[i], bars[i-1], scores[i-1], report["parameters"], 0.0002)
+        event = account.step(t, bars[i], bars[i-1], scores[i-1], params, 0.0002)
+        events.append(dict(event, t=t))
+    for j, current in enumerate(candles):
+        t = runner.SWITCH + j * STEP
+        i = boundary + j * STEP // HOUR
+        # Entries use the preceding completed hour. Only the final sub-bar
+        # may use this hour's ATR to set a trailing stop for the next hour.
+        current[:, 5] = bars[i if (t+STEP) % HOUR == 0 else i-1, :, 5]
+        event = account.step(t, current, bars[i-1], scores[i-1], params, 0.0002, interval=STEP)
         events.append(dict(event, t=t))
     frame = pd.DataFrame(events)
     return dict(series=[1000, *frame.equity.round(5).tolist()], trades=trades(frame),
@@ -120,7 +103,7 @@ def replay(inputs, report):
 
 
 def load_reports(mode):
-    # For hourly builds, only model coefficients need to be supplied privately.
+    # For scheduled builds, only model coefficients need to be supplied privately.
     encoded = os.environ.get("SQ_MODELS")
     if mode == "simulation" and encoded:
         models = json.loads(gzip.decompress(base64.b64decode(encoded)))
@@ -133,6 +116,46 @@ def load_reports(mode):
     return {k: json.loads((RUN / ("trial-" + k) / "report.json").read_text()) for k in NAMES}
 
 
+def simulate(reports, end):
+    if end <= runner.SWITCH or end % STEP:
+        raise ValueError("Expected a closed five-minute interval after cutover")
+    with ThreadPoolExecutor(2) as pool:
+        inputs, frames = zip(*pool.map(lambda sym: runner.market(sym, end), SYMBOLS))
+        marks = list(pool.map(lambda sym: runner.mark_close(sym, end), SYMBOLS))
+    quotes = {sym.split("_")[0]: {"close": float(frame.c.iat[-1]), "mark": mark}
+              for sym, frame, mark in zip(SYMBOLS, frames, marks)}
+    candles = np.empty((len(frames[0]), len(SYMBOLS), 6))
+    for i, frame in enumerate(frames):
+        candles[:, i, :5] = frame[["o", "h", "l", "c", "rate"]].to_numpy()
+    items = {k: replay(inputs, candles, d) for k, d in reports.items()}
+    times = [*range(runner.START, runner.SWITCH, HOUR), *range(runner.SWITCH, end+1, STEP)]
+    # Bound browser work without discarding trades or any execution bars.
+    keep = [i for i, t in enumerate(times) if t >= end-7*86400 or t % HOUR == 0]
+    for item in items.values():
+        if len(item["series"]) != len(times):
+            raise ValueError("Equity and timestamp counts differ")
+        item["series"] = [item["series"][i] for i in keep]
+    return dict(start=runner.START, end=end, interval=STEP, switch=runner.SWITCH,
+                times=[times[i] for i in keep], quotes=quotes,
+                feeRate=FEE_RATE, maintenanceRate=MAINTENANCE_RATE, items=items)
+
+
+def update(reports):
+    # Give Gate a short settlement window. No partially built file is published.
+    for attempt in range(3):
+        end = int((time.time()-15)//STEP)*STEP
+        try:
+            snapshot = simulate(reports, end)
+            break
+        except (requests.RequestException, KeyError, ValueError) as exc:
+            if attempt == 2:
+                raise
+            print(f"Retrying public data after {type(exc).__name__}", flush=True)
+            time.sleep(10 * (attempt+1))
+    write("simulation", snapshot)
+    print("Simulation through", pd.Timestamp(end, unit="s", tz="UTC"), len(reports), "strategies")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=["history", "simulation"])
@@ -142,18 +165,7 @@ def main():
         write("strategies", dict(end=int(END.timestamp()), items=[historical(k, d) for k, d in reports.items()]))
         print("Historical strategies:", len(reports))
     if args.only != "history":
-        end = int((time.time()-15)//HOUR)*HOUR
-        if end <= runner.START:
-            raise ValueError("No completed simulation hours")
-        with ThreadPoolExecutor(2) as pool:
-            inputs = list(pool.map(lambda sym: load_market(sym, end), SYMBOLS))
-            marks = list(pool.map(lambda sym: mark_close(sym, end), SYMBOLS))
-        quotes = {sym.split("_")[0]: {"close": float(frame.c.iat[-1]), "mark": mark}
-                  for sym, frame, mark in zip(SYMBOLS, inputs, marks)}
-        items = {k: replay(inputs, d) for k, d in reports.items()}
-        write("simulation", dict(start=runner.START, end=end, quotes=quotes,
-                                 feeRate=FEE_RATE, maintenanceRate=MAINTENANCE_RATE, items=items))
-        print("Simulation through", pd.Timestamp(end, unit="s", tz="UTC"), len(items), "strategies")
+        update(reports)
 
 
 if __name__ == "__main__":
