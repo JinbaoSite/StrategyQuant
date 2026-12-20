@@ -13,7 +13,7 @@ body,h1,h2,h3,p,dl,dd {margin:0}
 button,input,select {font:inherit;color:inherit;background:none;border:0;padding:0;outline:none}
 a {color:inherit;text-decoration:none}
 button,a,select {cursor:pointer;touch-action:manipulation}
-button,a,.flex,.control,.square,.identity,.header,.actions,.time,.title,.titlebar,.tools,.toolbar,.subheader,.detailtitle,.links a {
+button,a,.flex,.control,.square,.identity,.header,.actions,.time,.title,.titlebar,.tools,.toolbar,.subheader,.detailtitle {
   display:flex;align-items:center;gap:8px
 }
 button,.control,.square {justify-content:center;white-space:nowrap}
@@ -51,7 +51,7 @@ small,.time,footer,.note {font-size:13px;color:var(--muted);font-weight:400}
 .identity strong {font-size:14px;font-weight:600;display:block}
 .identity small {display:flex;align-items:center;font-size:12px;line-height:1.45;margin-top:4px}
 .identity b {margin:0 7px;color:var(--dim)}
-.avatar,.flow div {background:color-mix(in srgb,currentColor 12%,transparent)}
+.avatar {background:color-mix(in srgb,currentColor 12%,transparent)}
 .avatar {display:grid;place-items:center;border-radius:9px;width:36px;height:36px;flex:none}
 .avatar svg {width:20px;stroke-width:2.1}
 .detailtitle .avatar svg {width:26px;height:26px}
@@ -105,7 +105,7 @@ footer {text-align:center;padding:32px 0;line-height:1.8}
 .dot {background:var(--green);width:7px;height:7px;border-radius:50%;box-shadow:0 0 0 4px color-mix(in srgb,var(--green) 10%,transparent)}
 .stale {background:var(--orange);box-shadow:none}
 .breadcrumb {margin:28px 0 22px;color:var(--muted);width:max-content}
-.breadcrumb:hover,.links a:hover {color:var(--accent)}
+.breadcrumb:hover {color:var(--accent)}
 .detailtitle .identity {gap:17px;white-space:normal}
 .detailtitle .identity small {font-size:13px;flex-wrap:wrap}
 .detailtitle .avatar {width:54px;height:54px}
@@ -118,13 +118,17 @@ footer {text-align:center;padding:32px 0;line-height:1.8}
 .tiles>div:first-child {padding:0;border:0}
 .tiles strong {font-size:20px;display:block;margin-top:7px}
 .block small,.note {line-height:1.8}
-.flow {display:flex;align-items:center;gap:14px;margin-top:22px;color:var(--dim)}
-.flow div {flex:1;display:grid;justify-items:center;gap:6px;padding:18px 6px;border:1px solid var(--border);border-radius:10px;background:var(--shade);color:var(--text);text-align:center}
-.flow div svg,.links svg:first-child {color:var(--accent);margin-bottom:5px}
-.links {display:grid;grid-template-columns:1fr 1fr;gap:18px}
-.links a {padding:20px 25px;font-size:15px}
-.links svg:last-child {margin-left:auto}
-.links svg:first-child{margin:0}
+.flow {margin-top:18px;overflow-x:auto}
+.flow svg {width:100%;min-width:720px;max-width:1040px;margin:auto}
+.flow text {font-size:16px;fill:var(--text);text-anchor:middle;font-weight:600}
+.flow text+text {font-size:14px;fill:var(--muted);font-weight:400}
+.flow :is(rect,polygon) {stroke-width:1.5;fill:var(--shade);stroke:var(--border)}
+.flow .decision polygon {fill:#edf5ff;stroke:#81a3de}
+.flow .decision text {fill:#214f93;font-size:15px;font-weight:600}
+.flow .start rect {fill:var(--accent);stroke:var(--accent)}
+.flow .start text {fill:white}
+.flow .data polygon {fill:#e7f7f2;stroke:#68b7a3}
+.flow .branch text {fill:var(--muted);font-weight:500;font-size:14px}
 .subheader {margin-bottom:18px}
 .subheader h2+small {display:block;margin-top:8px}
 .performance .tiles {margin:0 0 26px;padding-bottom:22px;border-bottom:1px solid var(--border)}
@@ -158,7 +162,6 @@ form .flex {justify-content:flex-end}
   th,td {padding:0 8px}
   .tiles strong {font-size:17px}
   .tiles>div {padding-left:12px}
-  .flow {gap:6px}
 }
 @media(max-width:960px){
   .header {gap:28px}
@@ -178,7 +181,6 @@ form .flex {justify-content:flex-end}
   .board .identity strong {font-size:13px}
   .curve svg {width:78px}
   .tiles strong {font-size:15px}
-  .flow small {font-size:11px}
   .block {padding:22px}
 }
 @media(max-width:800px){
@@ -241,14 +243,6 @@ form .flex {justify-content:flex-end}
   .tiles>div {padding:0;border:0}
   .tiles span {font-size:12px}
   .tiles strong {font-size:16px}
-  .flow {flex-direction:column;margin-top:14px}
-  .flow>svg {transform:rotate(90deg)}
-  .flow div {display:flex;width:100%;padding:12px;gap:10px;align-items:center}
-  .flow div svg {margin:0}
-  .flow div small {margin-left:auto}
-  .links {gap:10px}
-  .links a {font-size:13px;padding:16px 10px;justify-content:center}
-  .links svg:last-child {display:none}
   main>.subheader {flex-direction:column;align-items:stretch;gap:16px}
   .ledger .subheader {margin:15px}
   .plot {height:225px}
@@ -360,4 +354,16 @@ form .flex {justify-content:flex-end}
   .position-grid dt:not(.pos-pnl dt) {font-size:11px}
   .position-tools select {max-width:80px}
   .pos-foot {font-size:11px}
+}
+
+@media(max-width:640px){
+  .position-tools {flex-wrap:wrap;gap:4px 8px}
+  .position-tabs {min-height:46px;gap:12px}
+  .position-tools :is(select,.control) {margin:0 0 8px auto}
+  .orders thead {display:none}
+  .orders,.orders tbody {display:block}
+  .orders tr {display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;padding:14px var(--inset);border-top:1px solid var(--line)}
+  .orders.transactions td {padding:0;border:0;height:auto;display:grid;gap:4px;text-align:left}
+  .orders.transactions td:first-child {grid-column:span 2;color:var(--muted);display:flex;justify-content:space-between}
+  .orders td::before {color:var(--muted);font-size:12px;content:attr(data-label)}
 }

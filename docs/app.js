@@ -90,9 +90,11 @@ function target(s){
 function periodControl(){
   return `<div class="periods" aria-label="回测区间">${[30,90,180,365,0].map(d=>`<button data-action="period" data-days="${d}" aria-pressed="${d===days}">${periods[d]}</button>`).join('')}</div>`
 }
+const beijing = t => stamp(t+8*3600)
 function liveTime(){
   const stale = Date.now()/1000-live.end>900
-  return `<span class="time"><i class="dot ${stale?'stale':''}"></i>${stale?'更新延迟，快照截至':'模拟更新于'} ${stamp(live.end)} UTC</span><button class="square" data-action="refresh" aria-label="检查更新" title="检查更新">${icon('refresh',16)}</button>`
+  const updated = live.updatedAt ? '更新于 '+beijing(live.updatedAt) : '数据截至 '+beijing(live.end)
+  return `<span class="time"><i class="dot ${stale?'stale':''}"></i>${stale?'行情延迟 · ':''}${updated} 北京时间</span><button class="square" data-action="refresh" aria-label="检查更新" title="检查更新">${icon('refresh',16)}</button>`
 }
 function leaderboard(){
   const paper=page==='paper'
@@ -152,10 +154,63 @@ function detail(){
     <div class="tabs">${Object.entries(sections).map(([k,[glyph,label]])=>`<a href="#/${page}/${s.id}/${k}" ${section===k?'aria-current="page"':''}>${icon(glyph)}${label}</a>`).join('')}</div>
     ${section==='overview'?overview(s):performance(s,section==='paper')}`
   if(chartData) drawChart()
+  if(section==='overview'){
+    const flow=$('.flow')
+    flow.scrollLeft=(flow.scrollWidth-flow.clientWidth)/2
+  }
 }
 function tiles(pairs){
   return `<div class="tiles">${pairs.map(([title,value,c=''])=>`<div><span>${title}</span><strong class="${c}">${value}</strong></div>`).join('')}</div>`
 }
+function strategyFlow(s){
+  const p=s.params
+  const label=(x,y,value)=>`<text x="${x}" y="${y}">${value}</text>`
+  function node(x,y,shape,title,subtitle=''){
+    const outlines={
+      start:'<rect x="-118" y="-22" width="236" height="44" rx="22"/>',
+      data:'<polygon points="-180,-31 200,-31 180,31 -200,31"/>',
+      process:'<rect x="-163" y="-32" width="326" height="64" rx="4"/>',
+      decision:'<polygon points="0,-48 136,0 0,48 -136,0"/>'
+    }
+    return `<g transform="translate(${x} ${y})" class="${shape}">${outlines[shape]}
+      ${label(0,subtitle?-6:6,title)}${subtitle?label(0,17,subtitle):''}</g>`
+  }
+  return `<div class="flow" tabindex="0" role="region" aria-label="策略流程图，可横向滚动">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 778" role="img" aria-labelledby="flow-title flow-desc">
+      <title id="flow-title">${s.name}执行流程</title>
+      <desc id="flow-desc">每五分钟读取收盘数据。空仓时在决策点判断入场，有仓位时检查退出，结算后继续下一周期。</desc>
+      <defs><marker id="flow-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0 0L8 4L0 8Z" fill="var(--muted)"/></marker></defs>
+      <g fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#flow-arrow)">
+        <path d="M480 49V74"/><path d="M480 136V157"/>
+        <path d="M344 205H231V265"/><path d="M616 205H712V281"/>
+        <path d="M95 313H24V725H317"/><path d="M231 361V399"/>
+        <path d="M712 345V399"/><path d="M394 431H549"/>
+        <path d="M712 463V493"/><path d="M576 541H231V594"/>
+        <path d="M712 589V606"/><path d="M231 658V682H400V693"/>
+        <path d="M712 670V682H560V693"/>
+        <path d="M643 725H932V105H670"/>
+      </g>
+      <g class="branch">
+        ${label(290,194,'否 · 空仓')}${label(674,194,'是 · 持仓')}
+        ${label(59,301,'否')}${label(251,385,'是')}
+        ${label(416,529,'否 · 继续持仓')}${label(734,602,'是')}
+        ${label(835,93,'下一根 5 分钟线')}
+      </g>
+      ${node(480,27,'start','启动或恢复账户')}
+      ${node(480,105,'data','读取 BTC、ETH 已收盘行情','使用上一完整小时的模型与动量分数')}
+      ${node(480,205,'decision','已有持仓？')}
+      ${node(231,313,'decision',p.cadence+' 小时决策点且','|分数| > '+p.threshold+'？')}
+      ${node(231,431,'process','选择信号最强的合约开多或开空','风险预算 '+num(100*p.risk,0)+'% · 杠杆上限 '+p.leverage+'×')}
+      ${node(712,313,'process','结算资金费，检查开盘退出条件','跳空、持仓满 '+p.duration+' 小时或决策点反向')}
+      ${node(712,431,'process','检查强平、止损和止盈条件','初始止损 1R · 多单 '+p.reward+'R · 空单 '+(p.short_reward||p.reward)+'R')}
+      ${node(712,541,'decision','触发退出条件？')}
+      ${node(231,626,'process','小时结束时收紧跟踪止损','按 '+p.trail+' 倍 ATR 更新，其他时段沿用原值')}
+      ${node(712,638,'process','平仓结算','记录退出原因和净盈亏')}
+      ${node(480,725,'process','更新账户权益和回撤','记录本期订单与仓位')}
+    </svg></div>`
+}
+
 function overview(s){
   const p=s.params, weight=Math.round(100*p.blend)
   const factors={trend:'动量',breakout:'通道位置',pullback:'动量与 6 小时回调'}
@@ -163,18 +218,15 @@ function overview(s){
   const input=weight===100?`直接采用${model}对未来 ${p.horizon} 小时的预测分数`:
     `将${model}对未来 ${p.horizon} 小时的预测分数与 ${s.window} 小时${factors[p.style]}信号加权，模型权重为 ${weight}%`
   const extra=p.bucket_size?`同方向上一笔亏损时，下一次该方向开仓量缩至原来的 ${p.bucket_size*100}%。`:''
-  const steps=[['data','读取行情','BTC / ETH 小时线'],['pulse','信号评分',s.model+' · '+p.horizon+'H'],
-    ['target','判断入场','绝对分数 > '+p.threshold],['shield','控制仓位','风险预算 '+Number((p.risk*100).toFixed(3))+'%'],['chart','平仓结算','止盈、止损或信号退出']]
   return `<section class="panel block"><h2>策略描述</h2>
     <p>每 ${p.cadence} 小时评估一次 BTC 和 ETH 的 USDT 永续合约。${input}。空仓时选择绝对分数更高的合约，分数超过 ${p.threshold} 做多，低于 −${p.threshold} 做空，否则等待下次评估。</p>
     <p>初始止损距离为 ${p.stop_atr} 倍 ATR，限制在入场价的 0.3% 至 20% 之间。仓位受单笔风险预算和杠杆上限约束，账户回撤时按比例缩仓。${extra}${p.eth_short_size?'ETH 空单再乘以 '+p.eth_short_size+'。':''}${p.trail?'每小时以 '+p.trail+' 倍 ATR 更新跟踪止损。':''}价格触及保护价、持仓到期或决策时出现反向强信号时平仓。</p>
     ${tiles([['决策周期',p.cadence+' 小时'],['杠杆上限',p.leverage+'×'],['最长持仓',p.duration+' 小时'],['多单止盈',p.reward+'R'],['空单止盈',(p.short_reward||p.reward)+'R']])}
     <small>ATR 为平均真实波幅，R 为开仓时的止损距离。</small>
     </section>
-    <section class="panel block"><h2>策略流程图</h2><div class="flow">${steps.map(([glyph,title,desc])=>`<div>${icon(glyph,24)}<strong>${title}</strong><small>${desc}</small></div>`).join(icon('arrow',22))}</div></section>
-    <div class="links">${['history','paper'].map(k=>`<a class="panel" href="#/${page}/${s.id}/${k}">${icon(sections[k][0])}查看${sections[k][1]}${icon('arrow')}</a>`).join('')}</div>`
+    <section class="panel block"><h2>策略流程图</h2>${strategyFlow(s)}</section>`
 }
-let positionHistory=false
+let accountTab='current'
 let priceBasis='mark'
 
 function positionValues(p, leverage, quote){
@@ -207,14 +259,45 @@ function openPosition(s,p,quote){
   ]
   return `<dl class="position-grid">${fields.map(([k,label,value])=>
     `<div class="pos-${k}"><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
-    <div class="pos-foot"><span>${icon('clock',14)}开仓于 ${stamp(p.opened)} UTC</span>
+    <div class="pos-foot"><span>${icon('clock',14)}开仓于 ${beijing(p.opened)} 北京时间</span>
     <span>${quote.mark==null?'标记价格暂缺，按 5 分钟收盘价估值':'按 5 分钟'+(v.useMark?'标记价格':'收盘价')+'估值'} · 金额单位 USDT</span></div>`
 }
 
+const exitReasons={stop:'止损',target:'止盈',timeout_or_flip:'到期或反向',end:'回测结束',liquidation:'强平'}
+
+function orderRecords(p){
+  const records=[]
+  function entry(time,asset,qty,price){
+    records.push({time,asset,qty,price,action:qty>0?'买入开多':'卖出开空',reason:'信号入场'})
+  }
+  for(const t of p.trades){
+    entry(t.start,t.asset,t.qty,t.entry)
+    records.push({time:t.end,asset:t.asset,qty:-t.qty,price:t.price,
+      action:t.qty>0?'卖出平多':'买入平空',reason:exitReasons[t.reason]||'退出'})
+  }
+  if(p.qty)entry(p.opened,p.position,p.qty,p.entry)
+  return records.reverse()
+}
+
+function orderTable(orders){
+  if(!orders.length)return '<div class="no-position">暂无订单记录</div>'
+  const columns=['成交时间（北京时间）','合约','操作','成交数量（币）','成交均价','成交额（USDT）','成交原因']
+  const rows=orders.map(o=>{
+    const amount=Math.abs(o.qty)
+    const cells=[beijing(o.time),o.asset+'USDT',o.action,num(amount,o.asset==='BTC'?4:2),
+      o.price?num(o.price,4):'—',o.price?num(amount*o.price):'—',o.reason]
+    return `<tr>${cells.map((value,i)=>`<td data-label="${columns[i]}" class="${i===2?signClass(o.qty):''}">${value}</td>`).join('')}</tr>`
+  }).join('')
+  return `<div class="tablewrap"><table class="transactions orders" aria-label="模拟订单记录">
+    <thead><tr>${columns.map(c=>'<th>'+c+'</th>').join('')}</tr></thead><tbody>${rows}</tbody></table></div>`
+}
+
 function accountPanel(s,m){
+  const orders=orderRecords(live.items[s.id])
+
   const p=live.items[s.id], quote=live.quotes?.[p.position]
   const stats=[['账户权益',p.series.at(-1)],['账户余额',p.cash],['初始资金',p.series[0]],['累计手续费',p.fees],['净支付资金费',p.funding]]
-  const selector=p.qty && quote?.mark!=null?`<select aria-label="仓位估值价格" id="price-basis">
+  const selector=accountTab==='current' && p.qty && quote?.mark!=null?`<select aria-label="仓位估值价格" id="price-basis">
     <option value="mark" ${priceBasis==='mark'?'selected':''}>标记价格</option>
     <option value="close" ${priceBasis==='close'?'selected':''}>收盘价</option></select>`:''
   return `<section class="panel account">
@@ -222,10 +305,11 @@ function accountPanel(s,m){
     <button data-action="position-help">${icon('help',15)}仓位说明</button></div>
     <dl class="balances">${stats.map(([label,value])=>`<div><dt>${label}</dt><dd>${value==null?'—':num(value)}</dd></div>`).join('')}</dl>
     <div class="position-tools"><div class="position-tabs">
-      <button data-action="current" aria-pressed="${!positionHistory}">当前仓位 (${p.qty?1:0})</button>
-      <button data-action="closed" aria-pressed="${positionHistory}">历史仓位 (${m.count})</button>
-    </div>${positionHistory?exportTrades(m):selector}</div>
-    ${positionHistory?tradeTable(m):openPosition(s,p,quote)}
+      <button data-action="current" aria-pressed="${accountTab==='current'}">当前仓位 (${p.qty?1:0})</button>
+      <button data-action="closed" aria-pressed="${accountTab==='closed'}">历史仓位 (${m.count})</button>
+      <button data-action="orders" aria-pressed="${accountTab==='orders'}">订单记录 (${orders.length})</button>
+    </div>${accountTab==='closed'?exportTrades(m):selector}</div>
+    ${accountTab==='orders'?orderTable(orders):accountTab==='closed'?tradeTable(m):openPosition(s,p,quote)}
     </section>`
 }
 
@@ -243,9 +327,10 @@ function exportTrades(m){
 }
 
 function tradeTable(m){
-  const reasons={stop:'止损',target:'止盈',timeout_or_flip:'到期或反向',end:'回测结束',liquidation:'强平'}
-  return m.count?`<div class="tablewrap"><table class="transactions"><thead><tr>${['开仓时间 (UTC)','平仓时间 (UTC)','合约','方向','数量','开仓价','平仓价','退出原因','净盈亏 (USDT)'].map(t=>'<th>'+t+'</th>').join('')}</tr></thead>
-    <tbody>${[...m.trades].reverse().map(t=>`<tr><td>${stamp(t.start)}</td><td>${stamp(t.end)}</td><td>${t.asset}</td><td class="${signClass(t.qty)}">${t.qty>0?'多':'空'}</td><td>${Math.abs(t.qty)}</td><td>${num(t.entry)}</td><td>${num(t.price)}</td><td>${reasons[t.reason]}</td><td class="${signClass(t.pnl)}">${signed(t.pnl)+num(t.pnl)}</td></tr>`).join('')}</tbody></table></div>`:
+  const formatTime=section==='paper'?beijing:stamp
+  const zone=section==='paper'?'北京时间':'UTC'
+  return m.count?`<div class="tablewrap"><table class="transactions"><thead><tr>${[`开仓时间 (${zone})`,`平仓时间 (${zone})`,'合约','方向','数量','开仓价','平仓价','退出原因','净盈亏 (USDT)'].map(t=>'<th>'+t+'</th>').join('')}</tr></thead>
+    <tbody>${[...m.trades].reverse().map(t=>`<tr><td>${formatTime(t.start)}</td><td>${formatTime(t.end)}</td><td>${t.asset}</td><td class="${signClass(t.qty)}">${t.qty>0?'多':'空'}</td><td>${Math.abs(t.qty)}</td><td>${num(t.entry)}</td><td>${num(t.price)}</td><td>${exitReasons[t.reason]}</td><td class="${signClass(t.pnl)}">${signed(t.pnl)+num(t.pnl)}</td></tr>`).join('')}</tbody></table></div>`:
     '<div class="empty">所选区间内暂无平仓记录</div>'
 }
 
@@ -255,7 +340,7 @@ function performance(s,paper){
   const p=live.items[s.id]
   const summary=Object.entries(measures).filter(([k])=>!paper||k!=='sharpe').map(([k,name])=>[name,val(k,m[k]),cls(k,m[k])])
   if(paper)summary.splice(2,0,['累计盈亏',signed(m.gain)+num(p.series.at(-1)-p.series[0])+' USDT',signClass(m.gain)])
-  return `<div class="subheader"><div><h2>${paper?'实时模拟':'历史回测'}</h2><small>${stamp(m.start)} — ${stamp(m.end)} UTC</small></div>
+  return `<div class="subheader"><div><h2>${paper?'实时模拟':'历史回测'}</h2><small>${paper?`行情区间 ${beijing(m.start)} — ${beijing(m.end)} 北京时间`:`${stamp(m.start)} — ${stamp(m.end)} UTC`}</small></div>
     ${paper?'<div class="flex">'+liveTime()+'</div>':periodControl()}</div>
     ${paper?accountPanel(s,m):''}
     <section class="panel block performance">${tiles(summary)}
@@ -296,7 +381,7 @@ function drawChart(){
     }).join('')}
     ${Array.from({length:ticks},(_,i)=>{
       const idx=nearest(start+i*(end-start)/(ticks-1))
-      return `<text x="${x(idx)}" y="${h-6}" text-anchor="${i===0?'start':i===ticks-1?'end':'middle'}">${date(times[idx]).slice(section==='paper'?5:0)}</text>`
+      return `<text x="${x(idx)}" y="${h-6}" text-anchor="${i===0?'start':i===ticks-1?'end':'middle'}">${section==='paper'?beijing(times[idx]).slice(5,10):date(times[idx])}</text>`
     }).join('')}
     <polygon fill="url(#area)" points="${l},${b} ${points} ${r},${b}"/>
     <polyline points="${points}" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"/>
@@ -308,7 +393,7 @@ function drawChart(){
     g.setAttribute('visibility','visible')
     g.setAttribute('transform','translate('+x(i)+' 0)')
     g.querySelector('circle').setAttribute('cy',y(a[i]))
-    tip.innerHTML=stamp(times[i])+' UTC<br>收益率 '+val('gain',a[i])+'<br>权益 '+num(series[i])+' USDT'
+    tip.innerHTML=(section==='paper'?beijing(times[i])+' 北京时间':stamp(times[i])+' UTC')+'<br>收益率 '+val('gain',a[i])+'<br>权益 '+num(series[i])+' USDT'
     tip.style.display='block'
     tip.style.left=Math.max(0,x(i)+(x(i)>w-tip.offsetWidth-20?-tip.offsetWidth-10:10))+'px'
   }
@@ -336,7 +421,7 @@ function filter(){
 }
 function help(){
   modal('指标说明',`<dl>
-    <dt>数据范围</dt><dd>Gate BTC、ETH USDT 永续合约。历史回测覆盖 2025-01-01 至 ${date(strategies.end-DAY)}，近 N 天从回测末日向前计算。所有时间均为 UTC。</dd>
+    <dt>数据范围</dt><dd>Gate BTC、ETH USDT 永续合约。历史回测覆盖 2025-01-01 至 ${date(strategies.end-DAY)}，近 N 天从回测末日向前计算。实时模拟详情使用北京时间，历史回测和导出文件使用 UTC。</dd>
     <dt>收益率与回撤</dt><dd>收益率为区间权益变化除以期初权益，含浮动盈亏。最大回撤取此前峰值到后续低点的最大跌幅。回测榜按小时收盘权益计算，模拟榜含小时内高低价估算。回测曲线每 6 小时采样一次，模拟曲线在切换后保留最近 7 天的 5 分钟数据，更早的记录按小时展示。</dd>
     <dt>夏普比率</dt><dd>日收益率均值除以样本标准差，再乘以 √365，无风险利率按 0 计算。无波动时显示“—”。</dd>
     <dt>胜率与交易次数</dt><dd>区间内净盈利的平仓笔数占全部平仓笔数的比例。没有平仓时胜率显示“—”。</dd>
@@ -368,7 +453,8 @@ function refresh(manual){
   tag.onload=()=>{
     tag.remove()
     pending=false
-    if(window.simulation.end>live.end){
+    const next=window.simulation
+    if(next.end>live.end || (next.end===live.end && (next.updatedAt||0)>(live.updatedAt||0))){
       live=window.simulation
       if(section==='paper'||(!selected&&page==='paper'))render()
       notify('模拟数据已更新')
@@ -411,9 +497,10 @@ document.addEventListener('click',e=>{
   const {action,key,market}=button.dataset
   switch(action){
     case 'position-help':return positionHelp()
+    case 'orders':
     case 'closed':
     case 'current':
-      positionHistory=action==='closed'
+      accountTab=action
       $('.account').outerHTML=accountPanel(selected,chartData)
       return
     case 'help':return help()
@@ -451,6 +538,6 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();$('input[type=search]').focus()
   }
 })
-window.addEventListener('hashchange',()=>{positionHistory=false;dialog.close();render();checkSnapshot();window.scrollTo(0,0)})
+window.addEventListener('hashchange',()=>{accountTab='current';dialog.close();render();checkSnapshot();window.scrollTo(0,0)})
 render()
 checkSnapshot()

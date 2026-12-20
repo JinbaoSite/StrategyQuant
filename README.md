@@ -16,7 +16,7 @@
 
 ### 模拟账户与仓位
 
-桌面端显示仓位表，手机端显示持仓卡片。切换「当前仓位」和「历史仓位」可查看未平仓合约或已平仓明细。仓位默认采用同一根 5 分钟线的 Gate 标记价格，可切换为成交收盘价。缺少标记价格时自动使用收盘价并提示。账户权益和收益曲线始终按成交收盘价计算。
+桌面端显示仓位表，手机端显示持仓卡片。「当前仓位」和「历史仓位」分别展示持仓和平仓明细。「订单记录」按时间倒序列出每次开仓、平仓的成交方向、数量、均价、成交额与原因，含当前持仓的开仓单。仓位默认采用同一根 5 分钟线的 Gate 标记价格，可切换为成交收盘价。缺少标记价格时自动使用收盘价并提示。账户权益和收益曲线始终按成交收盘价计算。
 
 仓位价值和未实现盈亏参考 [Gate 仓位价值说明](https://www.gate.com/zh/help/futures/futures/22147/position-value-calculation) 与 [Gate 合约盈亏和收益率说明](https://www.gate.com/zh/help/futures/perpetual/22155/Instructions-of-PNL-Calculation)。杠杆标签显示策略上限，预估保证金使用开仓价值、杠杆上限和模拟手续费计算。预估强平价基于本模拟器的单仓全额权益规则及 0.5% 维持保证金率，仅供理解模拟结果。
 
@@ -32,7 +32,7 @@
 
 - 每次从固定起点重放至最近完整时段，漏跑会补算，重复运行不重复记账。仅缓存完整的 5 天行情块，缓存丢失可自行重建。曲线最近 7 天保留切换后的 5 分钟数据，更早记录按小时展示。
 - 缺失行情或资金费时重试，失败不会部署。标记价格单独缺失时明确标注使用成交收盘价。页面每分钟和切回前台时检查新快照，延迟超过 15 分钟会提示。部署只发布 `docs/`，不会每 5 分钟提交代码。
-- [GitHub 定时器](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) 可能排队或漏跑，公开仓库连续 60 天无活动时可能被停用。工作流使用自定义 Pages 部署，浏览器显示的是数据截止时间。手动补跑可使用 `gh workflow run strategyquant-pages.yml -R JinbaoSite/StrategyQuant --ref main`。
+- [GitHub 定时器](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) 可能排队或漏跑，公开仓库连续 60 天无活动时可能被停用。工作流使用自定义 Pages 部署，实时模拟详情采用北京时间，行情区间终点为最后一根已收盘行情的截止时间，「更新于」取成功生成快照的实际时间。历史回测与 CSV 导出使用 UTC。手动补跑可使用 `gh workflow run strategyquant-pages.yml -R JinbaoSite/StrategyQuant --ref main`。
 - 模型来自 GitHub Actions 密钥 `SQ_MODELS`。维护者可运行 `python pack_models.py /path/to/research | gh secret set SQ_MODELS -R JinbaoSite/StrategyQuant` 更新。工作流不会输出权重或发送真实订单。
 - 本地使用 Python 3.11 安装 `requirements.txt`，运行 `python -m unittest -v` 离线验证。重建历史需提供私有 `research/trial-<编号>/report.json` 和 `equity.csv.gz`，再运行 `python build_site.py --only history`。模拟仅需要两个报告或模型密钥与已生成的历史快照。
 

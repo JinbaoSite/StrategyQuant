@@ -152,6 +152,8 @@ def update(reports):
                 raise
             print(f"Retrying public data after {type(exc).__name__}", flush=True)
             time.sleep(10 * (attempt+1))
+    # Keep the successful refresh time distinct from the last closed candle.
+    snapshot["updatedAt"] = int(time.time())
     write("simulation", snapshot)
     print("Simulation through", pd.Timestamp(end, unit="s", tz="UTC"), len(reports), "strategies")
 
