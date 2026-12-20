@@ -1,4 +1,5 @@
 """Offline execution and publication checks for the five-minute simulation."""
+import json
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ import requests
 
 import build_site
 from engine import Account, HOUR, STEP, FEE_RATE
+import live
 import runner
 
 
@@ -67,6 +69,34 @@ class FiveMinuteTests(unittest.TestCase):
     def test_missing_five_minutes_rejected(self):
         with self.assertRaises(ValueError):
             runner.validate(pd.DataFrame({'t':[0,2*STEP]}), np.arange(0,3*STEP,STEP))
+
+
+@patch.object(live.time, "time", return_value=3600+90)
+@patch.object(live, "published", return_value=3300)
+@patch.object(live, "gh")
+class MonitorTests(unittest.TestCase):
+    def test_fresh_snapshot_needs_no_dispatch(self, gh, published, clock):
+        published.return_value = 3600
+        live.ensure_update()
+        gh.assert_not_called()
+
+    def test_pending_or_successful_run_is_not_duplicated(self, gh, published, clock):
+        for status, conclusion in [("queued", ""), ("in_progress", ""), ("completed", "success")]:
+            gh.reset_mock()
+            gh.return_value = json.dumps([dict(createdAt="1970-01-01T01:00:30Z",
+                                                    status=status, conclusion=conclusion)])
+            live.ensure_update()
+            self.assertEqual(gh.call_count, 1)
+            self.assertEqual(gh.call_args.args[:2], ("run", "list"))
+
+    def test_missing_failed_or_early_run_is_retried(self, gh, published, clock):
+        for runs in [[], [dict(createdAt="1970-01-01T01:00:30Z", status="completed", conclusion="failure")],
+                     [dict(createdAt="1970-01-01T01:00:01Z", status="completed", conclusion="success")]]:
+            gh.reset_mock()
+            gh.return_value = json.dumps(runs)
+            live.ensure_update()
+            self.assertEqual(gh.call_count, 2)
+            gh.assert_called_with("workflow", "run", live.WORKFLOW, "--ref", "main")
 
 
 if __name__ == '__main__':

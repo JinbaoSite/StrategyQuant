@@ -35,3 +35,9 @@
 - [GitHub 定时器](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) 可能排队或漏跑，公开仓库连续 60 天无活动时可能被停用。工作流使用自定义 Pages 部署，浏览器显示的是数据截止时间。手动补跑可使用 `gh workflow run strategyquant-pages.yml -R JinbaoSite/StrategyQuant --ref main`。
 - 模型来自 GitHub Actions 密钥 `SQ_MODELS`。维护者可运行 `python pack_models.py /path/to/research | gh secret set SQ_MODELS -R JinbaoSite/StrategyQuant` 更新。工作流不会输出权重或发送真实订单。
 - 本地使用 Python 3.11 安装 `requirements.txt`，运行 `python -m unittest -v` 离线验证。重建历史需提供私有 `research/trial-<编号>/report.json` 和 `equity.csv.gz`，再运行 `python build_site.py --only history`。模拟仅需要两个报告或模型密钥与已生成的历史快照。
+
+### 补发脚本
+
+在已通过 GitHub CLI 登录并有本仓库 Actions 写权限的 Linux 主机上，运行 `python3 live.py` 可持续检查发布进度，按 Ctrl+C 停止。脚本在每个 5 分钟时段结束 25 秒后检查线上数据和工作流记录。若这一期缺少快照，且没有对应的进行中或已成功执行的任务，就触发 main 上的发布工作流。网络中断后会在下一期再次检查。
+
+使用外部定时器时，每 5 分钟调用一次 `python3 live.py --once` 即可。同一目录下的文件锁防止检查脚本重叠运行。脚本只需 GitHub CLI 凭据，无需 Gate 密钥或本地模型。GitHub Actions 本身的定时触发独立运行。
