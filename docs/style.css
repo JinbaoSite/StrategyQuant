@@ -367,3 +367,47 @@ form .flex {justify-content:flex-end}
   .orders.transactions td:first-child {grid-column:span 2;color:var(--muted);display:flex;justify-content:space-between}
   .orders td::before {color:var(--muted);font-size:12px;content:attr(data-label)}
 }
+
+/* Option packages keep the account layout and expose individual legs on demand. */
+.spx-account .position-tabs span {font-size:12px;color:var(--muted);margin-left:2px}
+.spx-account .position-tabs button[aria-pressed=true] span {color:var(--accent)}
+.spx-tools {display:flex;align-items:center;gap:9px;border-top:1px solid var(--line);padding:10px var(--inset)}
+.spx-tools select {background:var(--shade);border:1px solid var(--line);font-size:13px;padding:6px 9px;border-radius:6px}
+.spx-tools small {margin-left:auto}
+.spx-tools button {height:31px;font-size:12px}
+.spx-table tr {cursor:pointer}
+.spx-table tr:hover {background:var(--hover)}
+.spx-table.transactions td {height:66px;color:var(--sub)}
+.spx-table td button {display:grid;gap:6px;text-align:left}
+.spx-table b {font-size:14px;font-weight:600;color:var(--text)}
+.spx-table small {font-size:12px}
+.spx-table :is(.gain,.loss) {font-size:14px;font-weight:600}
+.spx-source {font-size:12px;color:#985610;background:#fff4e1;border-radius:4px;padding:3px 6px}
+.spx-source.real {color:var(--accent);background:#e6f7f3}
+.spx-leg {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.spx-account .pos-foot {line-height:1.6}
+@media(max-width:780px){
+  .spx-table thead {display:none}
+  .spx-table,.spx-table tbody {display:block}
+  .spx-table tr {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px 6px;padding:15px var(--inset);border-top:1px solid var(--line)}
+  .spx-table.transactions td,.spx-table.transactions td:last-child {display:grid;gap:4px;padding:0;height:auto;border:0;text-align:left}
+  .spx-table.transactions td:nth-child(3n+4) {text-align:right}
+  .spx-table td:not(:first-child)::before {content:attr(data-label);color:var(--muted);font-size:11px}
+  .spx-table td:first-child {grid-column:1/-1}
+  .spx-table.transactions td:first-child {padding:0}
+  .spx-table td button {display:flex;flex-wrap:wrap;justify-content:space-between}
+  .spx-source {justify-self:end}
+  .spx-account .position-tools {padding:0}
+  .spx-account .position-tabs {width:100%;padding-inline:var(--inset);justify-content:space-between;gap:4px}
+  .spx-account .position-tabs span {font-size:11px;margin:0}
+  .spx-tools {gap:5px}
+  .spx-tools select {font-size:12px;padding:5px}
+  .spx-tools small {font-size:11px}
+  .spx-tools .control span {display:none}
+  .spx-tools .control {padding:5px}
+}
+@media(max-width:370px){
+  .spx-tools small {display:none}
+  .spx-tools .control {margin-left:auto}
+  .spx-account .position-tabs span {display:none}
+}

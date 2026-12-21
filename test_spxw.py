@@ -60,3 +60,59 @@ class TestSPXW(unittest.TestCase):
         doc=job.decode((job.ROOT/job.FILE).read_text())
         self.assertEqual(balance(doc['days'][:4]),1393)
         self.assertTrue(all(d.get('source')!='model' for d in doc['days'][4:]))
+
+class TestMinuteLoop(unittest.TestCase):
+    def test_regular_session_and_dst(self):
+        for dt in ('2026-12-21T14:29:00+00:00','2026-12-21T21:00:00+00:00',
+                   '2026-12-24T15:00:00+00:00','2026-12-25T15:00:00+00:00',
+                   '2026-12-26T15:00:00+00:00','2027-07-05T15:00:00+00:00'):
+            self.assertFalse(job.regular(datetime.fromisoformat(dt)),dt)
+        for dt in ('2026-12-21T14:30:00+00:00','2027-07-06T13:30:00+00:00'):
+            self.assertTrue(job.regular(datetime.fromisoformat(dt)),dt)
+
+    def test_after_hours_no_sdk(self):
+        d=enter(decide(DAY,7200,7200,7200,15),1.20,1000,stamp(DAY,'13:30'),'futu')
+        doc={'days':[d],'checked':DAY,'session':'WHOLE'}
+        with patch.object(job,'now',return_value=clock('16:10')),patch.object(job,'Futu') as sdk, \
+             patch.object(job,'read',return_value=doc),patch.object(job,'save'), \
+             patch.object(job,'closes',return_value={DAY:7200}):
+            job.once()
+            sdk.assert_not_called()
+            self.assertEqual(d['status'],'closed')
+            self.assertEqual(d['pnl'],112)
+
+    def test_offline_heartbeat(self):
+        doc={'checked':DAY,'session':'WHOLE','days':[{'date':'2026-12-18','status':'flat'}]}
+        with patch.object(job,'read',return_value=doc),patch.object(job,'save') as save, \
+             patch.object(job.subprocess,'run') as proc:
+            for hm in ['07:21','07:22']:
+                self.assertEqual(job.minute(clock(hm))['heartbeat'],stamp(DAY,hm))
+            proc.assert_not_called()
+            self.assertEqual(save.call_count,2)
+
+    def test_each_minute_with_position(self):
+        d=enter(decide(DAY,7200,7200,7200,15),1.20,1000,stamp(DAY,'13:30'),'futu')
+        doc={'checked':DAY,'verified':DAY,'session':'WHOLE','days':[d]}
+        feed=Mock()
+        feed.quote.return_value=(1.1,1.3)
+        for hm in ['13:31','13:32','13:32','15:59']:
+            at=clock(hm)
+            self.assertTrue(job.due(doc,at))
+            job.update(doc,at,feed,lambda:at)
+        self.assertEqual(len(d['marks']),3)
+        self.assertFalse(job.need_feed(doc,clock('16:00')))
+        self.assertFalse(job.due(doc,clock('16:00')))
+        self.assertTrue(job.due(doc,clock('16:10')))
+        self.assertFalse(job.need_feed(doc,clock('16:10')))
+
+    def test_preopen_and_verified_no_position(self):
+        doc={'days':[{'date':'2026-12-18','status':'flat'}]}
+        job.update(doc,clock('08:00'),None)
+        self.assertEqual(doc['previous'],'2026-12-18')
+        self.assertTrue(job.need_feed(doc,clock('09:30')))
+        doc.update(verified=DAY)
+        self.assertFalse(job.need_feed(doc,clock('13:29')))
+        self.assertTrue(job.need_feed(doc,clock('13:30')))
+        self.assertFalse(job.need_feed(doc,clock('13:31')))
+        job.update(doc,clock('13:31'),None)
+        self.assertEqual(doc['days'][-1]['status'],'missed')

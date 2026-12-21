@@ -27,7 +27,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$(git rev-parse HEAD^)" = "$BEFORE" ] && \
-             [ "$(git diff --name-only HEAD^ HEAD)" = docs/simulation.js ]; then
+             [[ "$(git diff --name-only HEAD^ HEAD)" =~ ^docs/(simulation|spxw-paper)\.js$ ]]; then
             echo "snapshot=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.changes.outputs.snapshot != 'true'

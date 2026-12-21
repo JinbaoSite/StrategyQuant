@@ -476,6 +476,7 @@ async function refresh(manual){
     const [gate,us]=await Promise.allSettled([fetchSnapshot(),refreshSpx()])
     if(us.value&&(section==='paper'||(!selected&&page==='paper')))render()
     if(selected===spxStrategy){
+      if(section==='paper'&&!us.value&&$('.subheader .flex'))$('.subheader .flex').outerHTML=spxHeartbeat()
       if(manual)notify(us.status==='rejected'?'美股更新失败，保留当前快照':us.value?'美股模拟已更新':'美股已是最新快照')
       return
     }
@@ -491,7 +492,7 @@ async function refresh(manual){
     if(manual)notify('更新失败，保留当前快照')
   }finally{
     pending=false
-    if($('.dot') && !$('.dot.stale') && Date.now()/1000-live.end>600)render()
+    if(selected!==spxStrategy && $('.dot') && !$('.dot.stale') && Date.now()/1000-live.end>600)render()
   }
 }
 function checkSnapshot(){
@@ -516,6 +517,8 @@ document.addEventListener('click',e=>{
   const button=e.target.closest('[data-action]')
   if(!button){
     if(e.target===dialog)dialog.close()
+    const spxRow=e.target.closest('[data-spx-date]')
+    if(spxRow)return spxAction('spx-row',spxRow.dataset.spxDate)
     if(!e.target.closest('a,button')){
       const row=e.target.closest('[data-href]')
       if(row)location.hash=row.dataset.href
@@ -523,6 +526,7 @@ document.addEventListener('click',e=>{
     return
   }
   const {action,key,market}=button.dataset
+  if(action.startsWith('spx-'))return spxAction(action,key)
   switch(action){
     case 'position-help':return positionHelp()
     case 'orders':

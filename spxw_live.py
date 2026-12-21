@@ -1,4 +1,5 @@
 """Read-only Futu paper worker, independent of Gate and its publisher."""
+from contextlib import nullcontext
 import argparse, csv, fcntl, io, json, logging, math, os, subprocess, sys, tempfile, time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -11,6 +12,21 @@ ROOT=Path(__file__).resolve().parent
 STATE=ROOT/'.live'
 FILE='docs/spxw-paper.js'
 PREFIX='window.spxPaper='
+SESSIONS=json.loads((ROOT/'seed/us-sessions.json').read_text())
+
+def regular(at):
+    local=at.astimezone(ET)
+    return (SESSIONS.get(local.date().isoformat())=='WHOLE'
+            and '09:30'<=local.strftime('%H:%M')<'16:00')
+
+def session_status(at,doc):
+    day=at.date().isoformat()
+    if not '2026-01-01'<=day<='2032-12-31':return 'calendar'
+    typ=doc.get('session') if doc.get('checked')==day else SESSIONS.get(day,'CLOSED')
+    if typ!='WHOLE':return 'closed' if typ=='CLOSED' else 'half'
+    if at.hour*60+at.minute<570:return 'pre'
+    if at.hour>=16:return 'post'
+    return 'open'
 
 def now():
     return datetime.now(ET)
@@ -66,6 +82,7 @@ def signals(day,previous):
 
 class Futu:
     def __enter__(self):
+        if not regular(now()):raise RuntimeError('outside full market session')
         # SDK logging uses HOME. Keep that change local to the quote subprocess.
         os.environ['HOME']=str(STATE)
         import futu
@@ -85,6 +102,7 @@ class Futu:
         if not -10<=(at-ts).total_seconds()<=90:raise ValueError('delayed US tape')
         return int(ts.timestamp())
     def quote(self,d):
+        if not regular(now()) or now().date().isoformat()!=d['date']:raise ValueError('outside quote window')
         pack=[]
         for code,action in legs(d):
             leg=self.f.OptionStrategyLeg()
@@ -103,13 +121,18 @@ def update(doc,at,feed,clock=now):
     day=at.date().isoformat(); t=at.strftime('%H:%M')
     days=doc['days']
     # Recover unrecorded sessions without manufacturing retrospective executions.
-    if doc.get('checked')!=day:
+    if doc.get('checked')!=day or (feed is not None and doc.get('verified')!=day):
         since=max(datetime.fromisoformat(days[-1]['date']).date(),at.date()-timedelta(days=300))
-        sessions=feed.sessions((since-timedelta(days=12)).isoformat(),day)
+        start=(since-timedelta(days=12)).isoformat()
+        if feed is None:
+            sessions={k:v for k,v in SESSIONS.items() if start<=k<=day}
+        else:
+            sessions=feed.sessions(start,day)
+            doc['verified']=day
         for date,typ in sorted(sessions.items()):
             if days[-1]['date']<date<day and date>=LIVE:
                 days.append(dict(date=date,status='missed' if typ=='WHOLE' else 'half'))
-        doc.update(checked=day,session=sessions.get(day,'CLOSED'),previous=max(x for x in sessions if x<day))
+        doc.update(checked=day,session=sessions.get(day,'CLOSED'),previous=max((x for x in sessions if x<day),default=None))
     pending=[r for r in days if r['status']=='open' and (r['date']<day or t>='16:10')]
     if pending:
         official=closes()
@@ -120,12 +143,13 @@ def update(doc,at,feed,clock=now):
     current=days[-1] if days[-1]['date']==day else None
     if not current:
         if doc['session']!='WHOLE':
-            days.append(dict(date=day,status='half'));return
+            days.append(dict(date=day,status='half',recorded=int(at.timestamp())));return
         if t<'13:30':return
         if t>'13:30':
-            days.append(dict(date=day,status='missed'));return
+            days.append(dict(date=day,status='missed',recorded=int(at.timestamp())));return
         if any(d['status']=='open' for d in days):
-            days.append(dict(date=day,status='unsettled'));return
+            days.append(dict(date=day,status='unsettled',recorded=int(at.timestamp())));return
+        if feed is None:return
         tape=feed.market_clock(at)
         current=signals(day,doc['previous'])
         current['tape']=tape
@@ -136,31 +160,45 @@ def update(doc,at,feed,clock=now):
                 raise ValueError('quote outside window')
             current.update(bid=bid,ask=ask,quoted=int(when.timestamp()))
             if bid>0:
+                current['marks']=[[int(when.timestamp()),bid,ask]]
                 current=enter(current,bid,balance(days),int(when.timestamp()),'futu')
             else:current.update(status='no_bid')
         days.append(current)
-    elif current['status']=='open' and '13:30'<t<'16:00':
+    elif feed is not None and current['status']=='open' and '13:30'<t<'16:00':
         bid,ask=feed.quote(current)
         when=clock()
         if when.date()==at.date() and when.strftime('%H:%M')<'16:00':
-            current.update(mark=ask,markBid=bid,marked=int(when.timestamp()))
+            ts=int(when.timestamp())
+            current.update(mark=ask,markBid=bid,marked=ts)
+            marks=current.setdefault('marks',[])
+            if marks and marks[-1][0]//60==ts//60:marks.pop()
+            marks.append([ts,bid,ask])
+
+def need_feed(doc,at):
+    if not regular(at):return False
+    day=at.date().isoformat()
+    if doc.get('verified')!=day:return True
+    if doc.get('session')!='WHOLE':return False
+    last=doc['days'][-1]
+    if last['date']!=day:return at.strftime('%H:%M')=='13:30'
+    return last['status']=='open' and at.strftime('%H:%M')>'13:30'
 
 def due(doc,at):
     day=at.date().isoformat()
-    if doc.get('checked')!=day:return True
-    last=doc['days'][-1]
-    minute=at.hour*60+at.minute
-    if any(r['status']=='open' and (r['date']<day or minute>=970) for r in doc['days']):
-        return minute%5==0
-    if doc.get('session')!='WHOLE':return False
-    if last['date']!=day:return minute>=810
-    return last['status']=='open' and 810<minute<960 and minute%5==0
+    if doc.get('checked')!=day or need_feed(doc,at):return True
+    if doc.get('session')=='WHOLE' and doc['days'][-1]['date']!=day and at.strftime('%H:%M')>'13:30':
+        return True
+    return at.minute%5==0 and any(r['status']=='open' and
+        (r['date']<day or at.strftime('%H:%M')>='16:10') for r in doc['days'])
 
 def once():
     doc=read()
-    before=encode(doc)
-    with Futu() as feed:update(doc,now(),feed)
-    if encode(doc)!=before:save(doc)
+    at=now()
+    # After-hours settlement and calendar bookkeeping never construct an SDK context.
+    with (Futu() if need_feed(doc,at) else nullcontext()) as feed:
+        update(doc,at,feed)
+    doc['dataAt']=int(time.time())
+    save(doc)
     print(doc['checked'],doc['session'],doc['days'][-1]['status'],balance(doc['days']),flush=True)
 
 def publish(doc):
@@ -185,33 +223,55 @@ def publish(doc):
         not git('status','--porcelain','--untracked-files=no')):
         git('merge','--ff-only','--quiet',commit)
 
+def minute(at):
+    doc=read()
+    ok=True
+    if due(doc,at):
+        for retry in range(3):
+            try:
+                job=subprocess.run([sys.executable,str(ROOT/'spxw_live.py'),'--once'],
+                                   timeout=20,capture_output=True,text=True)
+                ok=job.returncode==0
+                if not ok:logging.warning('data failed %s',job.stderr[-350:])
+            except subprocess.TimeoutExpired:
+                ok=False
+                logging.warning('data timeout')
+            if ok or now().strftime('%H:%M')!='13:30':break
+            time.sleep(2)
+        doc=read()
+    doc.update(heartbeat=int(at.timestamp()),market=session_status(at,doc),healthy=ok)
+    save(doc)
+    logging.info('minute %s market=%s ok=%s balance=%.2f',at.strftime('%Y-%m-%d %H:%M ET'),
+                 doc['market'],ok,balance(doc['days']))
+    return doc
+
 def loop(send):
     handler=TimedRotatingFileHandler(STATE/'spxw.log',when='midnight',backupCount=30)
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s',handlers=[handler])
-    with (STATE/'spxw.lock').open('a+') as lock:
+    with (STATE/'spxw.lock').open('a+') as lock, ThreadPoolExecutor(1) as pool:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         lock.seek(0);lock.truncate();lock.write(str(os.getpid())+'\n');lock.flush()
         logging.info('SPXW started pid=%s publish=%s',os.getpid(),send)
-        published=0;last_tick=None;next_try=0
+        pending=None
+        last_slot=None
         while True:
+            at=now()
             try:
-                at=now()
-                fast=at.strftime('%H:%M')=='13:30'
-                tick=int(at.timestamp())//(10 if fast else 60)
-                doc=read()
-                if tick!=last_tick and due(doc,at):
-                    last_tick=tick
-                    job=subprocess.run([sys.executable,str(ROOT/'spxw_live.py'),'--once'],
-                                       timeout=24,capture_output=True,text=True)
-                    logging.info('tick %s %s',job.returncode,(job.stdout+job.stderr)[-400:])
-                    doc=read()
-                if send and doc['updatedAt']>published and time.time()>=next_try and not (at.hour==13 and (at.minute==29 or (at.minute==30 and doc['days'][-1]['date']!=at.date().isoformat()))):
-                    next_try=time.time()+60
-                    publish(doc);published=doc['updatedAt']
+                doc=minute(at)
+                # Stagger pushes relative to Gate. Never let Git block a quote.
+                slot=(int(at.timestamp())-120)//300
+                if pending and pending.done():
+                    if pending.exception():
+                        logging.error('publication failed: %s',pending.exception())
+                        last_slot=None
+                    pending=None
+                if send and not pending and slot!=last_slot:
+                    pending=pool.submit(publish,doc)
+                    last_slot=slot
             except Exception:
-                logging.exception('SPXW task failed')
-                time.sleep(5 if now().strftime('%H:%M')=='13:30' else 30)
-            time.sleep(2)
+                logging.exception('SPXW minute failed')
+            time.sleep(60-(time.time()-4)%60)
+
 if __name__=='__main__':
     args=argparse.ArgumentParser()
     args.add_argument('--once',action='store_true')
