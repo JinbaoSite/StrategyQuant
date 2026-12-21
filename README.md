@@ -2,11 +2,20 @@
 
 [打开策略排行榜](https://jinbaosite.github.io/StrategyQuant/) · [查看发布记录](https://github.com/JinbaoSite/StrategyQuant/actions/workflows/strategyquant-pages.yml)
 
-排行榜仅展示「动态仓位控制」和「非对称止盈」。两个策略都属于加密货币市场，交易 BTC 和 ETH 永续合约。市场筛选支持加密货币和美股，美股暂未收录策略。首页默认按最近 90 个回测日的收益率排序，支持切换区间、按回撤和夏普比率等指标排序、筛选及 CSV 导出。
+排行榜展示「动态仓位控制」和「非对称止盈」。两个策略都属于加密货币市场，交易 BTC 和 ETH 永续合约。市场筛选支持加密货币和美股，美股收录 [SPXW 0DTE V6](https://jinbaosite.github.io/StrategyQuant/#/paper/spxw-v6/paper)。首页默认按最近 90 个回测日的收益率排序，支持切换区间、按回撤和夏普比率等指标排序、筛选及 CSV 导出。
 
 ![策略排行榜](StrategyQuant-preview.png)
 
-## 策略详情
+## SPXW 0DTE V6
+
+独立 1,000 USD 模拟账本。历史榜仅用 2026 年 V6 模型估价回测至 12 月 13 日，2025 年用于训练。按日末权益计算，夏普按 252 日年化。模拟自美东 2026-12-15 起，15–18 日按研究数据回放，页面单列这部分净利。美股期权和加密货币的样本区间、币种和行情频率不同。
+
+12 月 21 日起，由本机只读行情进程执行。OpenD 127.0.0.1:11111 提供美股交易日、SPY 行情时效检查及组合盘口。指数快照不受支持，使用 Yahoo SPX 的 11:25 和 13:25 五分钟 K 线收盘及 VIX1D 的 09:30 开盘，Cboe SPX 日线提供昨收及到期收盘参考。美东 13:30 这一分钟内确认组合 bid1，sell credit，1 组，垂直和铁鹰分别收取 4 和 8 美元模拟费用。无买盘、半日市、超时、资金不足或上一笔未结算均跳过。不使用单腿拼价，不提交订单。持仓期间每 5 分钟更新组合 ask1 估值，16:10 起每 5 分钟检查收盘，未公布时保留仓位。仅记录最新浮动估值，结算后只保留日末权益。错过时点不按模型补仓。
+
+- 需另装 futu-api 并运行 OpenD。使用 `./spxw.sh start` 在常驻主机启动并按变化发布，`./spxw.sh status` 查看状态，`./spxw.sh stop` 单独停止。若机器重启需重新启动两个任务。仅本地运行用 `./spxw.sh local`，无发布权限时使用 `python3 spxw_live.py --export` 导出快照。
+- 任务独立于 Gate。账本为 .live/spxw.json，日志为 .live/spxw.log。只更新 docs/spxw-paper.js，推送非强制，遇到并发提交自动重试。spxw_seed.py 只在有研究输入的工作区用于重建历史榜和首次估价记录。历史日历缺口与半日交易保持原回测口径。
+
+## 加密货币策略详情
 
 - **策略概览** 展示信号、入场、仓位控制和平仓流程，保留原始试验编号。
 - **历史回测** 展示权益变化、区间指标和逐笔平仓记录。UTC 回测日期为 2025-01-01 至 2026-12-13。
@@ -24,7 +33,7 @@
 
 直接打开 [docs/index.html](docs/index.html)，或运行 `python -m http.server 8000 --directory docs`，访问 [本地页面](http://localhost:8000/)。网站使用相对路径和哈希路由，无需前端构建。直接打开文件时使用内置快照，HTTP 页面从 GitHub 读取最新数据。
 
-## 本地常驻模拟
+## Gate 本地常驻模拟
 
 在 Linux 上安装 Python 3.11、Git、flock 和 requirements.txt 中的依赖。提供本仓库或上级目录的私有 research/trial-<编号>/report.json，也可设置 SQ_MODELS 环境变量并使用已发布的策略参数。确认 origin 指向目标仓库、Git 已配置提交身份和非交互写权限。无需 Gate 密钥。
 

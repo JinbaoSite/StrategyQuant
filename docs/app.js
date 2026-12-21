@@ -7,7 +7,7 @@ const periods = {30:'近 30 天',90:'近 90 天',180:'近 180 天',365:'近 1 �
 const measures = {gain:'收益率', dd:'最大回撤', sharpe:'夏普比率', win:'胜率', count:'交易次数'}
 const sections = {overview:['diagram','策略概览'], history:['chart','历史回测'], paper:['pulse','实时模拟']}
 const pages = {rank:['trophy','策略排行'], paper:['pulse','实盘模拟']}
-const items = strategies.items
+const items = [...strategies.items,spxStrategy]
 let live = window.simulation
 let page, selected, section, chartData
 let days = 90
@@ -34,6 +34,7 @@ function notify(msg){
 }
 
 function metrics(s, paper=false){
+  if(s===spxStrategy)return spxStats(paper)
   const source = paper?live.items[s.id]:s
   const series = paper||!days?source.series:s.series.slice(-days*4-1)
   const end = paper?live.end:strategies.end
@@ -54,7 +55,7 @@ function filtered(){
   const {market,q,cadence,limit,sort,direction}=state
   return items.filter(s=>(market==='all'||s.market===market)
       &&(!cadence||s.params.cadence===cadence)
-      &&(s.name+' '+s.id+' '+markets[s.market]+' '+s.params.cadence+'h').includes(q.trim().toLowerCase()))
+      &&(s.name+' '+s.id+' '+markets[s.market]+' '+s.params.cadence+'h').toLowerCase().includes(q.trim().toLowerCase()))
     .map(s=>metrics(s,page==='paper')).filter(m=>!limit||m.dd<=limit/100)
     .sort((a,b)=>a[sort]==null?Number(b[sort]!=null):b[sort]==null?-1:
       (a[sort]-b[sort])*direction || b.gain-a.gain)
@@ -81,6 +82,7 @@ function spark(m){
     <polyline points="${d}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" vector-effect="non-scaling-stroke"/></svg>`
 }
 function avatar(s){
+  if(s===spxStrategy)return '<span class="avatar" style="color:var(--accent);background:#e1f5ef">'+icon('model',22)+'</span>'
   const [glyph,color] = s.id==='drawdown-caps'?['shield','blue']:['bolt','orange']
   return `<span class="avatar ${color}">${icon(glyph,22)}</span>`
 }
@@ -94,14 +96,14 @@ const beijing = t => stamp(t+8*3600)
 function liveTime(){
   const stale = Date.now()/1000-live.end>600
   const updated = live.updatedAt ? '更新于 '+beijing(live.updatedAt) : '数据截至 '+beijing(live.end)
-  return `<span class="time"><i class="dot ${stale?'stale':''}"></i>${stale?'行情延迟 · ':''}${updated} 北京时间</span><button class="square" data-action="refresh" aria-label="检查更新" title="检查更新">${icon('refresh',16)}</button>`
+  return `<span class="time">Gate · <i class="dot ${stale?'stale':''}"></i>${stale?'行情延迟 · ':''}${updated} 北京时间</span><button class="square" data-action="refresh" aria-label="检查更新" title="检查更新">${icon('refresh',16)}</button>`
 }
 function leaderboard(){
   const paper=page==='paper'
   main.innerHTML=`<div class="titlebar">
     <div class="title"><h1>${paper?'实盘模拟':'策略排行榜'}</h1>
     ${paper?liveTime():'<span class="time">'+icon('clock',15)+'回测截至 '+date(strategies.end-DAY)+'</span>'}</div>
-    ${paper?'<span class="time">起始资金 1,000 USDT · 每分钟模拟 · 每 5 分钟发布</span>':periodControl()}
+    ${paper?'<span class="time">独立本金 1,000 · 加密货币 USDT / 美股 USD · 美股含估价回放</span>':periodControl()}
     </div>
     <section class="panel ranking">
       <div class="toolbar">
@@ -136,9 +138,9 @@ function updateList(){
     const s=m.s
     const p=live.items[s.id]
     return `<tr data-href="${target(s)}"><td>${i+1}</td>
-      <td><a class="identity" href="${target(s)}">${avatar(s)}<div><strong>${s.name}</strong><small><span class="mobile-market">${markets[s.market]} · </span>BTC / ETH<b>·</b>${s.params.cadence}H</small></div></a></td>
+      <td><a class="identity" href="${target(s)}">${avatar(s)}<div><strong>${s.name}</strong><small><span class="mobile-market">${markets[s.market]} · </span>${s===spxStrategy?(paper?'富途 · 含回放':'美股期权 · 估价'):'BTC / ETH · '+s.params.cadence+'H'}</small></div></a></td>
       <td class="market"><span class="tag ${s.market}">${markets[s.market]}</span></td>
-      ${paper?`<td class="position">${p.qty?p.position+(p.qty>0?' 多':' 空'):'空仓'}</td>`:''}
+      ${paper?`<td class="position">${s===spxStrategy?(spxKind[window.spxPaper.days.find(t=>t.status==='open')?.kind]||'空仓'):p.qty?p.position+(p.qty>0?' 多':' 空'):'空仓'}</td>`:''}
       ${columns.map(k=>`<td class="metric-${k} ${cls(k,m[k])}">${val(k,m[k])}</td>`).join('')}
       <td class="curve">${spark(m)}</td></tr>`
   }).join('')
@@ -150,11 +152,11 @@ function detail(){
   const s=selected
   main.innerHTML=`<a class="breadcrumb" href="#/${page}">${icon('back',16)} 返回${page==='rank'?'策略排行榜':pages[page][1]}</a>
     <div class="detailtitle"><div class="identity">${avatar(s)}<div><h1>${s.name}</h1>
-    <small>${markets[s.market]}<b>·</b>BTC / ETH 永续<b>·</b>${s.params.cadence}H<b>·</b>${s.id}</small></div></div></div>
+    <small>${markets[s.market]}<b>·</b>${s===spxStrategy?'SPXW · 当日到期 · 每日':'BTC / ETH 永续 · '+s.params.cadence+'H'}<b>·</b>${s.id}</small></div></div></div>
     <div class="tabs">${Object.entries(sections).map(([k,[glyph,label]])=>`<a href="#/${page}/${s.id}/${k}" ${section===k?'aria-current="page"':''}>${icon(glyph)}${label}</a>`).join('')}</div>
-    ${section==='overview'?overview(s):performance(s,section==='paper')}`
+    ${s===spxStrategy?(section==='overview'?spxOverview():spxPerformance(section==='paper')):section==='overview'?overview(s):performance(s,section==='paper')}`
   if(chartData) drawChart()
-  if(section==='overview'){
+  if(section==='overview'&&s!==spxStrategy){
     const flow=$('.flow')
     flow.scrollLeft=(flow.scrollWidth-flow.clientWidth)/2
   }
@@ -393,7 +395,7 @@ function drawChart(){
     g.setAttribute('visibility','visible')
     g.setAttribute('transform','translate('+x(i)+' 0)')
     g.querySelector('circle').setAttribute('cy',y(a[i]))
-    tip.innerHTML=(section==='paper'?beijing(times[i])+' 北京时间':stamp(times[i])+' UTC')+'<br>收益率 '+val('gain',a[i])+'<br>权益 '+num(series[i])+' USDT'
+    tip.innerHTML=(section==='paper'?beijing(times[i])+' 北京时间':stamp(times[i])+' UTC')+'<br>收益率 '+val('gain',a[i])+'<br>权益 '+num(series[i])+(selected===spxStrategy?' USD':' USDT')
     tip.style.display='block'
     tip.style.left=Math.max(0,x(i)+(x(i)>w-tip.offsetWidth-20?-tip.offsetWidth-10:10))+'px'
   }
@@ -421,11 +423,11 @@ function filter(){
 }
 function help(){
   modal('指标说明',`<dl>
-    <dt>数据范围</dt><dd>Gate BTC、ETH USDT 永续合约。历史回测覆盖 2025-01-01 至 ${date(strategies.end-DAY)}，近 N 天从回测末日向前计算。实时模拟详情使用北京时间，历史回测和导出文件使用 UTC。</dd>
+    <dt>美股期权</dt><dd>SPXW V6 以 1,000 USD 起算。历史榜仅展示 2026 年模型估价，夏普比率按 252 个交易日年化。12 月 15–18 日为估价补录，后续按富途组合报价模拟。加密货币与美股的行情频率、样本期不同。</dd><dt>加密货币数据范围</dt><dd>Gate BTC、ETH USDT 永续合约。历史回测覆盖 2025-01-01 至 ${date(strategies.end-DAY)}，近 N 天从回测末日向前计算。实时模拟详情使用北京时间，历史回测和导出文件使用 UTC。</dd>
     <dt>收益率与回撤</dt><dd>收益率为区间权益变化除以期初权益，含浮动盈亏。最大回撤取此前峰值到后续低点的最大跌幅。回测榜按小时收盘权益计算，模拟榜含小时内高低价估算。回测曲线每 6 小时采样一次，模拟曲线在切换后保留最近 7 天的 1 分钟数据，更早的记录按小时展示。</dd>
     <dt>夏普比率</dt><dd>日收益率均值除以样本标准差，再乘以 √365，无风险利率按 0 计算。无波动时显示“—”。</dd>
     <dt>胜率与交易次数</dt><dd>区间内净盈利的平仓笔数占全部平仓笔数的比例。没有平仓时胜率显示“—”。</dd>
-    <dt>实盘模拟</dt><dd>每个策略从 ${stamp(live.start)} UTC 以 1,000 USDT 空仓起算，自 ${stamp(live.switch||live.start)} UTC 起按 1 分钟收盘行情回放。每个决策时点仅在对应小时的第一根 1 分钟线上判断入场，逐小时更新跟踪止损。页面显示最近发布的快照，不涉及实际下单。</dd>
+    <dt>实盘模拟</dt><dd>加密货币策略从 ${stamp(live.start)} UTC 以 1,000 USDT 空仓起算，自 ${stamp(live.switch||live.start)} UTC 起按 1 分钟收盘行情回放。每个决策时点仅在对应小时的第一根 1 分钟线上判断入场，逐小时更新跟踪止损。页面显示最近发布的快照，不涉及实际下单。</dd>
     <dt>研究说明</dt><dd>策略中文名用于展示，原始试验编号保留在详情页。回测区间曾多次用于参数筛选，历史表现可能高估未来收益。</dd></dl>`)
 }
 function download(rows,name){
@@ -458,7 +460,7 @@ async function fetchSnapshot(){
     const next=JSON.parse(source.slice(prefix.length,-1))
     if(next.interval!==60 || next.start!==live.start || !Number.isFinite(next.updatedAt) ||
        !Number.isFinite(next.end) || !Array.isArray(next.times) || next.times.at(-1)!==next.end ||
-       !items.every(s=>next.items?.[s.id]?.series?.length===next.times.length &&
+       !strategies.items.every(s=>next.items?.[s.id]?.series?.length===next.times.length &&
           Array.isArray(next.items[s.id].trades)) || !next.quotes?.BTC || !next.quotes?.ETH)
       throw Error('invalid snapshot')
     return next
@@ -471,7 +473,14 @@ async function refresh(manual){
   }
   pending=true
   try{
-    const next=await fetchSnapshot()
+    const [gate,us]=await Promise.allSettled([fetchSnapshot(),refreshSpx()])
+    if(us.value&&(section==='paper'||(!selected&&page==='paper')))render()
+    if(selected===spxStrategy){
+      if(manual)notify(us.status==='rejected'?'美股更新失败，保留当前快照':us.value?'美股模拟已更新':'美股已是最新快照')
+      return
+    }
+    if(gate.status==='rejected')throw gate.reason
+    const next=gate.value
     const expected=Math.floor((Date.now()/1000-90)/300)*300
     if(next.end>live.end || (next.end===live.end && next.updatedAt>(live.updatedAt||0))){
       live=window.simulation=next
@@ -528,7 +537,9 @@ document.addEventListener('click',e=>{
     case 'filter':return filter()
     case 'clear':return dialog.querySelectorAll('select').forEach(s=>s.value='0')
     case 'export':return exportList()
-    case 'trades':return download([['开仓 UTC','平仓 UTC','资产','带方向数量','开仓价','平仓价','原因','净盈亏 USDT'],
+    case 'trades':
+      if(selected===spxStrategy)return download([spxColumns,...chartData.trades.map(spxFields)],selected.id+'-'+section)
+      return download([['开仓 UTC','平仓 UTC','资产','带方向数量','开仓价','平仓价','原因','净盈亏 USDT'],
       ...chartData.trades.map(t=>[stamp(t.start),stamp(t.end),t.asset,t.qty,t.entry,t.price,t.reason,t.pnl])],selected.id+'-'+section)
     case 'reset':Object.assign(state,newState());return leaderboard()
     case 'period':
