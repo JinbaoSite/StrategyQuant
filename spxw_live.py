@@ -1,4 +1,4 @@
-"""Read-only Futu paper worker, independent of Gate and its publisher."""
+"""Read-only Futu paper accounting used by the live.py options thread."""
 from contextlib import nullcontext
 import socket
 import argparse, csv, fcntl, io, json, logging, math, os, subprocess, sys, tempfile, time
@@ -242,7 +242,7 @@ def minute(at):
         doc=read()
     doc.update(heartbeat=int(at.timestamp()),market=session_status(at,doc),healthy=ok)
     save(doc)
-    logging.info('minute %s market=%s ok=%s balance=%.2f',at.strftime('%Y-%m-%d %H:%M ET'),
+    logging.getLogger('spxw').info('minute %s market=%s ok=%s balance=%.2f',at.strftime('%Y-%m-%d %H:%M ET'),
                  doc['market'],ok,balance(doc['days']))
     return doc
 

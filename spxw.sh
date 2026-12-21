@@ -36,6 +36,9 @@ case "${1:-status}" in
     if ! running; then echo 'SPXW 未运行'; exit 1; fi
     echo "SPXW 运行中 PID $(cat "$lock")"; tail -n 4 .live/spxw.log;;
   stop)
+    if running && ! flock -n live.lock true && [[ $(cat "$lock") == "$(cat live.lock)" ]]; then
+      echo "SPXW 与 Gate 共用主进程，不能单独终止。" >&2; exit 1
+    fi
     if managed; then systemctl stop "$unit"; exit; fi
     if running; then
       pid=$(cat "$lock")
