@@ -1,5 +1,6 @@
 """Read-only Futu paper worker, independent of Gate and its publisher."""
 from contextlib import nullcontext
+import socket
 import argparse, csv, fcntl, io, json, logging, math, os, subprocess, sys, tempfile, time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -245,11 +246,28 @@ def minute(at):
                  doc['market'],ok,balance(doc['days']))
     return doc
 
+def notify_service(address, message):
+    """Keep the watchdog tied to actual ledger progress, not process existence."""
+    if not address:
+        return
+    if address.startswith('@'):
+        address='\0'+address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(1)
+        sock.sendto(message.encode(),address)
+
 def loop(send):
+    # Do not pass the supervisor socket to SDK or publication subprocesses.
+    supervisor=os.environ.pop('NOTIFY_SOCKET',None)
+    ready=False
     handler=TimedRotatingFileHandler(STATE/'spxw.log',when='midnight',backupCount=30)
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s',handlers=[handler])
     with (STATE/'spxw.lock').open('a+') as lock, ThreadPoolExecutor(1) as pool:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            logging.error('Another SPXW worker holds the paper ledger')
+            raise SystemExit(75)
         lock.seek(0);lock.truncate();lock.write(str(os.getpid())+'\n');lock.flush()
         logging.info('SPXW started pid=%s publish=%s',os.getpid(),send)
         pending=None
@@ -258,6 +276,10 @@ def loop(send):
             at=now()
             try:
                 doc=minute(at)
+                if supervisor:
+                    status=f"STATUS={at:%F %H:%M ET} {doc['market']} data_ok={doc['healthy']}"
+                    notify_service(supervisor,('' if ready else 'READY=1\n')+'WATCHDOG=1\n'+status)
+                    ready=True
                 # Stagger pushes relative to Gate. Never let Git block a quote.
                 slot=(int(at.timestamp())-120)//300
                 if pending and pending.done():

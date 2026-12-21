@@ -10,7 +10,8 @@ case "${1:-start}" in
     # Start either missing worker without disturbing an existing paper account.
     if running; then
       echo "Gate 已在运行 PID $(cat live.lock)"
-      if [[ ${1:-start} == wait ]] && ! ./spxw.sh status >/dev/null; then
+      if [[ ${1:-start} == wait ]] && ! ./spxw.sh status >/dev/null &&
+         ! systemctl is-enabled --quiet strategyquant-spxw.service 2>/dev/null; then
         exec python3 -u spxw_live.py --publish
       fi
       ./spxw.sh start
